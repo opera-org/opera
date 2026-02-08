@@ -1,0 +1,255 @@
+import type { Bot } from "grammy";
+import type { TaskManager } from "../../tasks/task-manager.ts";
+import {
+	confirmCommitKeyboard,
+	confirmPushKeyboard,
+	postPushKeyboard,
+} from "../keyboards.ts";
+
+export function registerApproveCallbacks(
+	bot: Bot,
+	taskManager: TaskManager,
+): void {
+	// --- Plan approval flow ---
+
+	bot.callbackQuery(/^approve:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task || task.status !== "plan_ready") {
+			return ctx.answerCallbackQuery({
+				text: "Task is not awaiting approval.",
+			});
+		}
+
+		await ctx.answerCallbackQuery({ text: "Approved! Starting execution..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.approve(taskId);
+	});
+
+	bot.callbackQuery(/^changes:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task || task.status !== "plan_ready") {
+			return ctx.answerCallbackQuery({
+				text: "Task is not awaiting approval.",
+			});
+		}
+
+		await ctx.answerCallbackQuery({
+			text: "Send your feedback in this topic.",
+		});
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.requestChanges(taskId);
+
+		await ctx.api.sendMessage(
+			task.chatId,
+			"Send your change requests as a message in this topic.",
+			{ message_thread_id: task.topicId },
+		);
+	});
+
+	bot.callbackQuery(/^cancel:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Task cancelled." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+
+		await ctx.api.sendMessage(
+			task.chatId,
+			"Task cancelled. Deleting topic...",
+			{ message_thread_id: task.topicId },
+		);
+
+		await taskManager.cancel(taskId);
+
+		try {
+			await ctx.api.deleteForumTopic(task.chatId, task.topicId);
+		} catch {
+			try {
+				await ctx.api.closeForumTopic(task.chatId, task.topicId);
+			} catch {
+				// Already gone
+			}
+		}
+	});
+
+	// --- Stage confirmation ---
+
+	bot.callbackQuery(/^stage_yes:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Staging changes..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.stage(taskId);
+
+		// Auto-prompt commit
+		const branch = task.branchName ?? `task/${task.taskName}`;
+		const commitMsg = `task(${task.taskName}): ${task.prompt.slice(0, 72)}`;
+
+		const summary = [
+			"*Commit summary:*",
+			"",
+			`*Branch:* \`${branch}\``,
+			`*Message:* \`${commitMsg}\``,
+			"",
+			"Proceed with commit?",
+		].join("\n");
+
+		await ctx.api.sendMessage(task.chatId, summary, {
+			message_thread_id: task.topicId,
+			parse_mode: "Markdown",
+			reply_markup: confirmCommitKeyboard(taskId),
+		});
+	});
+
+	bot.callbackQuery(/^stage_no:(.+)$/, async (ctx) => {
+		await ctx.answerCallbackQuery({
+			text: "OK. Use /stage, /commit, /push when ready.",
+		});
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+	});
+
+	// --- Commit confirmation ---
+
+	bot.callbackQuery(/^commit_yes:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		if (task.status !== "executed") {
+			return ctx.answerCallbackQuery({ text: "Task is not ready to commit." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Committing..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.commit(taskId);
+
+		// Auto-prompt push
+		const branch = task.branchName ?? `task/${task.taskName}`;
+		const remote = "origin";
+
+		const summary = [
+			"*Push summary:*",
+			"",
+			`*Branch:* \`${branch}\``,
+			`*Remote:* \`${remote}\``,
+			"",
+			`Push \`${branch}\` to \`${remote}\`?`,
+		].join("\n");
+
+		await ctx.api.sendMessage(task.chatId, summary, {
+			message_thread_id: task.topicId,
+			parse_mode: "Markdown",
+			reply_markup: confirmPushKeyboard(taskId),
+		});
+	});
+
+	bot.callbackQuery(/^commit_no:(.+)$/, async (ctx) => {
+		await ctx.answerCallbackQuery({
+			text: "OK. Use /commit, /push when ready.",
+		});
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+	});
+
+	// --- Push confirmation ---
+
+	bot.callbackQuery(/^push_yes:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		if (!["executed", "committed"].includes(task.status)) {
+			return ctx.answerCallbackQuery({ text: "Task is not ready to push." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Pushing..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.push(taskId);
+
+		await ctx.api.sendMessage(
+			task.chatId,
+			"Pushed successfully. What would you like to do with this topic?",
+			{
+				message_thread_id: task.topicId,
+				reply_markup: postPushKeyboard(taskId),
+			},
+		);
+	});
+
+	bot.callbackQuery(/^push_no:(.+)$/, async (ctx) => {
+		await ctx.answerCallbackQuery({ text: "OK. Use /push when ready." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+	});
+
+	// --- Post-push topic cleanup ---
+
+	bot.callbackQuery(/^close:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Closing topic..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+
+		// Ensure task is marked terminal
+		if (!["pushed", "cancelled", "failed"].includes(task.status)) {
+			task.status = "pushed";
+			taskManager.updateTask(task);
+		}
+
+		try {
+			await ctx.api.closeForumTopic(task.chatId, task.topicId);
+		} catch {
+			// Already closed
+		}
+	});
+
+	bot.callbackQuery(/^closedelete:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Deleting topic..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+
+		// Ensure task is marked terminal
+		if (!["pushed", "cancelled", "failed"].includes(task.status)) {
+			task.status = "pushed";
+			taskManager.updateTask(task);
+		}
+
+		try {
+			await ctx.api.deleteForumTopic(task.chatId, task.topicId);
+		} catch {
+			try {
+				await ctx.api.closeForumTopic(task.chatId, task.topicId);
+			} catch {
+				// Already closed
+			}
+		}
+	});
+}

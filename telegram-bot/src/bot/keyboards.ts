@@ -1,0 +1,33 @@
+import { InlineKeyboard } from "grammy";
+
+export function approvalKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Approve", `approve:${taskId}`)
+		.text("Request Changes", `changes:${taskId}`)
+		.row()
+		.text("Cancel Task", `cancel:${taskId}`);
+}
+
+export function confirmStageKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Yes, stage all", `stage_yes:${taskId}`)
+		.text("No, I'll handle it", `stage_no:${taskId}`);
+}
+
+export function confirmCommitKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Yes, commit", `commit_yes:${taskId}`)
+		.text("No, I'll handle it", `commit_no:${taskId}`);
+}
+
+export function confirmPushKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Yes, push", `push_yes:${taskId}`)
+		.text("No, I'll handle it", `push_no:${taskId}`);
+}
+
+export function postPushKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Close Topic", `close:${taskId}`)
+		.text("Close & Delete Topic", `closedelete:${taskId}`);
+}

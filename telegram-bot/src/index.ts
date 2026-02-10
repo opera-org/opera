@@ -1,6 +1,9 @@
 import { createBot } from "./bot/bot.ts";
 import { loadConfig } from "./config.ts";
 import { StubPipelineHandler } from "./pipeline/stub.ts";
+import { ProjectManager } from "./projects/project-manager.ts";
+import { ProjectStore } from "./projects/project-store.ts";
+import { SocketServer } from "./socket/server.ts";
 import { TaskManager } from "./tasks/task-manager.ts";
 import { TaskStore } from "./tasks/task-store.ts";
 
@@ -8,10 +11,12 @@ async function main() {
 	const config = loadConfig();
 
 	const taskStore = new TaskStore("./data/tasks.json");
+	const projectStore = new ProjectStore("./data/projects.json");
 	const pipeline = new StubPipelineHandler();
 	const taskManager = new TaskManager(taskStore, pipeline);
+	const projectManager = new ProjectManager(projectStore, taskManager);
 
-	const bot = createBot(config, taskManager);
+	const bot = createBot(config, taskManager, projectManager);
 
 	// Give the pipeline a way to send messages to topics
 	pipeline.setSendToTopic(async (chatId, topicId, text, options) => {
@@ -21,9 +26,18 @@ async function main() {
 		});
 	});
 
+	// Start unix socket server for opera server communication
+	const socketServer = new SocketServer(
+		config.OPERA_SOCKET_PATH,
+		projectManager,
+		bot.api,
+	);
+	socketServer.start();
+
 	// Graceful shutdown
 	const shutdown = () => {
 		console.log("Shutting down...");
+		socketServer.stop();
 		bot.stop();
 		process.exit(0);
 	};
@@ -41,7 +55,14 @@ async function main() {
 	});
 
 	console.log("Bot starting...");
-	bot.start();
+	bot.start({
+		allowed_updates: [
+			"message",
+			"callback_query",
+			"my_chat_member",
+			"chat_member",
+		],
+	});
 	console.log("Bot started. Listening for updates...");
 }
 

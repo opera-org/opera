@@ -1,10 +1,19 @@
 import type { Bot } from "grammy";
+import type { ProjectManager } from "../../projects/project-manager.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
 
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
 
-export function registerTaskCommand(bot: Bot, taskManager: TaskManager): void {
+export function registerTaskCommand(
+	bot: Bot,
+	taskManager: TaskManager,
+	projectManager: ProjectManager,
+): void {
 	bot.command("task", async (ctx) => {
+		if (ctx.chat?.type === "private") {
+			return ctx.reply("Use /task in a project group, not in DMs.");
+		}
+
 		if (ctx.message?.message_thread_id) {
 			return ctx.reply(
 				"Use /task in the General topic, not inside a task topic.",
@@ -39,6 +48,9 @@ export function registerTaskCommand(bot: Bot, taskManager: TaskManager): void {
 
 		const chatId = ctx.chat.id;
 
+		// Optionally associate with project if group is linked
+		const project = projectManager.getProjectByChatId(chatId);
+
 		try {
 			// Create forum topic
 			const topic = await ctx.api.createForumTopic(chatId, taskName);
@@ -50,6 +62,7 @@ export function registerTaskCommand(bot: Bot, taskManager: TaskManager): void {
 				prompt,
 				chatId,
 				topicId,
+				projectId: project?.id,
 			});
 
 			// Confirm in the new topic

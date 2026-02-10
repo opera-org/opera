@@ -31,3 +31,9 @@ export function postPushKeyboard(taskId: string): InlineKeyboard {
 		.text("Close Topic", `close:${taskId}`)
 		.text("Close & Delete Topic", `closedelete:${taskId}`);
 }
+
+export function syncConfirmKeyboard(projectId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Yes, sync all", `sync_yes:${projectId}`)
+		.text("No, start fresh", `sync_no:${projectId}`);
+}

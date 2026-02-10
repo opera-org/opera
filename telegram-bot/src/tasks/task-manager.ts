@@ -12,6 +12,7 @@ export class TaskManager {
 		prompt: string;
 		chatId: number;
 		topicId: number;
+		projectId?: string;
 	}): Promise<TaskState> {
 		const task: TaskState = {
 			id: crypto.randomUUID(),
@@ -20,6 +21,7 @@ export class TaskManager {
 			chatId: params.chatId,
 			topicId: params.topicId,
 			status: "created",
+			projectId: params.projectId,
 			createdAt: Date.now(),
 			updatedAt: Date.now(),
 		};
@@ -115,6 +117,18 @@ export class TaskManager {
 
 	getActiveTasks() {
 		return this.store.getActive();
+	}
+
+	getActiveByChatId(chatId: number) {
+		return this.store.getActiveByChatId(chatId);
+	}
+
+	getTasksByProjectId(projectId: string) {
+		return this.store.getByProjectId(projectId);
+	}
+
+	getActiveTasksByProjectId(projectId: string) {
+		return this.store.getActiveByProjectId(projectId);
 	}
 
 	updateTask(task: TaskState) {

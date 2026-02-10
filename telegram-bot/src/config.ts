@@ -14,6 +14,7 @@ const configSchema = z.object({
 				: [],
 		),
 	LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+	OPERA_SOCKET_PATH: z.string().default("./data/opera.sock"),
 });
 
 export type Config = z.infer<typeof configSchema>;

@@ -37,6 +37,18 @@ export class TaskStore {
 		return this.getAll().filter((t) => !isTerminal(t.status));
 	}
 
+	getByProjectId(projectId: string): TaskState[] {
+		return this.getAll().filter((t) => t.projectId === projectId);
+	}
+
+	getActiveByChatId(chatId: number): TaskState[] {
+		return this.getActive().filter((t) => t.chatId === chatId);
+	}
+
+	getActiveByProjectId(projectId: string): TaskState[] {
+		return this.getActive().filter((t) => t.projectId === projectId);
+	}
+
 	set(task: TaskState): void {
 		task.updatedAt = Date.now();
 		this.tasks.set(task.id, task);

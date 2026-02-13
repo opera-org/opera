@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::process::Command;
 
 /// Build a `tmux` command targeting the per-project socket (`-L opera-<project>`).
@@ -10,11 +10,11 @@ pub fn tmux(project: &str) -> Command {
 
 /// Check if a tmux socket file exists for the given project.
 pub fn socket_exists(project: &str) -> bool {
-    // tmux sockets live in TMUX_TMPDIR or /tmp
-    let tmpdir = std::env::var("TMUX_TMPDIR")
-        .unwrap_or_else(|_| "/tmp".to_string());
-    let socket_path = std::path::Path::new(&tmpdir).join(format!("opera-{project}"));
-    socket_path.exists()
+    tmux(project)
+        .args(["list-sessions"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// Check if a tmux session exists within a project socket.
@@ -26,24 +26,46 @@ pub fn session_exists(project: &str, session: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn create_project_socket(_project: &str) -> Result<()> {
-    todo!("Create initial tmux server with project socket name")
-}
+/// Create a tmux session for a branch with configured windows.
+/// If this is the first session, it also starts the tmux server for the project socket.
+pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &[String]) -> Result<()> {
+    if windows.is_empty() {
+        // No configured windows — just create the session with a default shell
+        let status = tmux(project)
+            .args(["new-session", "-d", "-s", session, "-c", dir])
+            .status()
+            .context("Failed to run tmux new-session")?;
+        if !status.success() {
+            anyhow::bail!("tmux new-session failed for session '{session}'");
+        }
+        return Ok(());
+    }
 
-pub fn create_branch_session(_project: &str, _session: &str, _dir: &str, _windows: &[String]) -> Result<()> {
-    todo!("Create tmux session for branch with configured windows")
+    // Create the session with the first window named
+    let status = tmux(project)
+        .args(["new-session", "-d", "-s", session, "-n", &windows[0], "-c", dir])
+        .status()
+        .context("Failed to run tmux new-session")?;
+    if !status.success() {
+        anyhow::bail!("tmux new-session failed for session '{session}'");
+    }
+
+    // Create remaining configured windows
+    for window in &windows[1..] {
+        let s = tmux(project)
+            .args(["new-window", "-t", session, "-n", window, "-c", dir])
+            .status()
+            .context("Failed to run tmux new-window")?;
+        if !s.success() {
+            anyhow::bail!("tmux new-window failed for window '{window}' in session '{session}'");
+        }
+    }
+
+    Ok(())
 }
 
 pub fn create_task_window(_project: &str, _session: &str, _window: &str, _dir: &str) -> Result<()> {
     todo!("Create a new tmux window in the branch session for a task")
-}
-
-pub fn attach_to_project(_project: &str) -> Result<()> {
-    todo!("Attach to the project's tmux socket (new terminal context)")
-}
-
-pub fn switch_to_session(_project: &str, _session: &str) -> Result<()> {
-    todo!("Switch the current tmux client to a different session")
 }
 
 pub fn send_keys(_project: &str, _session: &str, _window: &str, _keys: &str) -> Result<()> {
@@ -62,8 +84,16 @@ pub fn kill_project(_project: &str) -> Result<()> {
     todo!("Kill all sessions and the tmux server for a project")
 }
 
-pub fn list_sessions(_project: &str) -> Result<Vec<String>> {
-    todo!("List all tmux sessions for a project socket")
+pub fn list_sessions(project: &str) -> Result<Vec<String>> {
+    let output = tmux(project)
+        .args(["list-sessions", "-F", "#{session_name}"])
+        .output()
+        .context("Failed to run tmux list-sessions")?;
+    if !output.status.success() {
+        return Ok(vec![]);
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(stdout.lines().map(|s| s.to_string()).collect())
 }
 
 pub fn list_windows(_project: &str, _session: &str) -> Result<Vec<String>> {

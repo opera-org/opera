@@ -79,8 +79,8 @@ fn default_bot_socket() -> String {
 }
 
 pub fn config_path() -> Result<PathBuf> {
-    let config_dir = dirs::config_dir().context("Could not determine config directory")?;
-    Ok(config_dir.join("opera").join("opera.json"))
+    let home = dirs::home_dir().context("Could not determine home directory")?;
+    Ok(home.join(".config").join("opera").join("opera.json"))
 }
 
 pub fn load_config() -> Result<OperaConfig> {

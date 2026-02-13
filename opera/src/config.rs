@@ -1,0 +1,112 @@
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperaConfig {
+    pub projects: HashMap<String, ProjectConfig>,
+
+    #[serde(default = "default_socket_dir")]
+    pub socket_dir: String,
+
+    #[serde(default)]
+    pub telegram: Option<TelegramConfig>,
+
+    #[serde(default = "default_log_level")]
+    pub log_level: LogLevel,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectConfig {
+    pub root: String,
+
+    #[serde(default = "default_default_branch")]
+    pub default_branch: String,
+
+    #[serde(default = "default_windows")]
+    pub windows: Vec<String>,
+
+    #[serde(default)]
+    pub env_files: Vec<String>,
+
+    #[serde(default)]
+    pub setup_command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramConfig {
+    pub bot_token: String,
+    pub chat_id: i64,
+
+    #[serde(default)]
+    pub topic_id: Option<i64>,
+
+    #[serde(default = "default_bot_socket")]
+    pub bot_socket: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+fn default_socket_dir() -> String {
+    "~/.local/share/opera".to_string()
+}
+
+fn default_default_branch() -> String {
+    "main".to_string()
+}
+
+fn default_windows() -> Vec<String> {
+    vec!["editor".to_string()]
+}
+
+fn default_log_level() -> LogLevel {
+    LogLevel::Info
+}
+
+fn default_bot_socket() -> String {
+    "~/.local/share/opera/bot.sock".to_string()
+}
+
+pub fn config_path() -> Result<PathBuf> {
+    let config_dir = dirs::config_dir().context("Could not determine config directory")?;
+    Ok(config_dir.join("opera").join("opera.json"))
+}
+
+pub fn load_config() -> Result<OperaConfig> {
+    let path = config_path()?;
+    let contents = std::fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read config at {}", path.display()))?;
+    let mut config: OperaConfig =
+        serde_json::from_str(&contents).context("Failed to parse opera.json")?;
+
+    // Expand tildes in paths
+    config.socket_dir = expand_tilde(&config.socket_dir);
+    for project in config.projects.values_mut() {
+        project.root = expand_tilde(&project.root);
+    }
+    if let Some(ref mut tg) = config.telegram {
+        tg.bot_socket = expand_tilde(&tg.bot_socket);
+    }
+
+    Ok(config)
+}
+
+pub fn expand_tilde(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest).to_string_lossy().to_string();
+        }
+    }
+    path.to_string()
+}

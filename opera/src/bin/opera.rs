@@ -6,8 +6,42 @@ use std::process::ExitCode;
 use opera_lib::config;
 use opera_lib::socket::{send_command, SocketRequest};
 
+const AFTER_HELP: &str = "\
+\x1b[1;4mDynamic commands\x1b[0m (positional — not listed above):
+
+  \x1b[1mProject-level:\x1b[0m
+    opera <project> start              Start a project (tmux sessions for all branches)
+    opera <project> remove             Remove a project                    [coming soon]
+
+  \x1b[1mBranch-level:\x1b[0m
+    opera <project> branch <name>      Create a new branch (worktree + tmux session)
+    opera <project> branch ls          List branches in a project
+    opera <project> <branch> start     Attach info for an existing branch
+    opera <project> <branch> remove    Remove a branch (worktree + tmux session)
+
+  \x1b[1mTask-level:\x1b[0m                                                       [coming soon]
+    opera <project> <branch> task <name>    Create a task
+    opera <project> <branch> task ls        List tasks
+    opera <project> <branch> <task> remove  Remove a task
+    opera <project> <branch> <task> claude  Spawn Claude on a task
+    opera <project> <branch> <task> stop    Stop Claude on a task
+
+\x1b[1;4mExamples\x1b[0m:
+  opera myapp start                    Start project 'myapp'
+  opera myapp branch auth-refactor     Create branch 'auth-refactor'
+  opera myapp branch ls                List all branches
+  opera myapp auth-refactor start      Get attach command for branch
+  opera myapp auth-refactor remove     Remove branch 'auth-refactor'
+
+\x1b[1;4mTip\x1b[0m: Run `opera <project>` or `opera <project> <branch>` for contextual help.";
+
 #[derive(Parser)]
-#[command(name = "opera", about = "Development workflow orchestrator")]
+#[command(
+    name = "opera",
+    version,
+    about = "Development workflow orchestrator",
+    after_help = AFTER_HELP
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<StaticCommand>,
@@ -65,6 +99,14 @@ async fn run() -> Result<()> {
             let _ = Cli::parse_from(["opera", "--help"]);
             Ok(())
         }
+        Err(e)
+            if e.kind() == clap::error::ErrorKind::DisplayHelp
+                || e.kind() == clap::error::ErrorKind::DisplayVersion =>
+        {
+            // --help or --version was passed; clap already formatted the output
+            let _ = e.print();
+            Ok(())
+        }
         Err(_) => {
             // Static parsing failed — try dynamic routing
             if raw_args.is_empty() {
@@ -76,80 +118,188 @@ async fn run() -> Result<()> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Not-yet-implemented helpers
+// ---------------------------------------------------------------------------
+
+fn not_implemented(cmd: &str, tip: &str) -> Result<()> {
+    eprintln!("`opera {cmd}` is not yet implemented.");
+    if !tip.is_empty() {
+        eprintln!("  {tip}");
+    }
+    std::process::exit(2);
+}
+
+// ---------------------------------------------------------------------------
+// Static commands
+// ---------------------------------------------------------------------------
+
 async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
     match cmd {
         StaticCommand::Init => {
-            todo!("Interactive project init — prompt for name, root, etc.")
+            not_implemented("init", "To add a project, edit ~/.config/opera/opera.json directly.")
         }
         StaticCommand::Ls => {
-            let request = SocketRequest {
-                command: "project:list".to_string(),
-                payload: serde_json::json!({}),
-            };
-            send_and_print(request).await
+            not_implemented("ls", "Use `opera <project> branch ls` to list branches in a project.")
         }
         StaticCommand::Afk => {
-            let request = SocketRequest {
-                command: "afk:enter".to_string(),
-                payload: serde_json::json!({}),
-            };
-            send_and_print(request).await
+            not_implemented("afk", "")
         }
         StaticCommand::Atk => {
-            let request = SocketRequest {
-                command: "atk:enter".to_string(),
-                payload: serde_json::json!({}),
-            };
-            send_and_print(request).await
+            not_implemented("atk", "")
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {
-                todo!("Interactive project init via `opera project init`")
+                not_implemented("project init", "To add a project, edit ~/.config/opera/opera.json directly.")
             }
             ProjectAction::Remove { name } => {
-                let request = SocketRequest {
-                    command: "project:remove".to_string(),
-                    payload: serde_json::json!({ "project": name }),
-                };
-                send_and_print(request).await
+                not_implemented(
+                    &format!("project remove {name}"),
+                    "To remove a project, edit ~/.config/opera/opera.json and delete the entry.",
+                )
             }
         },
     }
 }
 
+// ---------------------------------------------------------------------------
+// Contextual help
+// ---------------------------------------------------------------------------
+
+fn is_help_flag(s: &str) -> bool {
+    matches!(s, "help" | "--help" | "-h")
+}
+
+fn print_project_help(project: &str) {
+    println!("Usage: opera {project} <command>");
+    println!();
+    println!("Commands:");
+    println!("  start              Start the project (tmux sessions for all branches)");
+    println!("  remove             Remove the project                       [coming soon]");
+    println!("  branch <name>      Create a new branch");
+    println!("  branch ls          List branches");
+    println!("  <branch> start     Get attach info for a branch");
+    println!("  <branch> remove    Remove a branch");
+    println!();
+    println!("Examples:");
+    println!("  opera {project} start");
+    println!("  opera {project} branch my-feature");
+    println!("  opera {project} branch ls");
+}
+
+fn print_branch_subcommand_help(project: &str) {
+    println!("Usage: opera {project} branch <command>");
+    println!();
+    println!("Commands:");
+    println!("  <name>    Create a new branch (git worktree + tmux session)");
+    println!("  ls        List all branches in the project");
+    println!();
+    println!("Examples:");
+    println!("  opera {project} branch auth-refactor");
+    println!("  opera {project} branch ls");
+}
+
+fn print_branch_help(project: &str, branch: &str) {
+    println!("Usage: opera {project} {branch} <command>");
+    println!();
+    println!("Commands:");
+    println!("  start              Get attach info for this branch");
+    println!("  remove [--force]   Remove this branch (worktree + tmux session)");
+    println!("  task <name>        Create a task                            [coming soon]");
+    println!("  task ls            List tasks                               [coming soon]");
+    println!("  <task> remove      Remove a task                            [coming soon]");
+    println!("  <task> claude      Spawn Claude on a task                   [coming soon]");
+    println!("  <task> stop        Stop Claude on a task                    [coming soon]");
+    println!();
+    println!("Examples:");
+    println!("  opera {project} {branch} start");
+    println!("  opera {project} {branch} remove --force");
+}
+
+fn print_task_help(project: &str, branch: &str) {
+    println!("Usage: opera {project} {branch} task <command>");
+    println!();
+    println!("Commands:                                                     [coming soon]");
+    println!("  <name>    Create a new task");
+    println!("  ls        List all tasks on this branch");
+    println!();
+    println!("Examples:");
+    println!("  opera {project} {branch} task fix-login");
+    println!("  opera {project} {branch} task ls");
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic command routing
+// ---------------------------------------------------------------------------
+
+/// Pre-process raw args: extract flags (--force, -y) and return positional args + force bool.
+fn extract_flags(raw: &[String]) -> (Vec<String>, bool) {
+    let mut positional = Vec::new();
+    let mut force = false;
+    for arg in raw {
+        match arg.as_str() {
+            "--force" | "-y" => force = true,
+            _ => positional.push(arg.clone()),
+        }
+    }
+    (positional, force)
+}
+
 /// Parse raw args as dynamic positional commands.
 ///
 /// Patterns:
-///   opera <project> start                    → project:start
-///   opera <project> remove                   → project:remove
-///   opera <project> branch <name>            → branch:create
-///   opera <project> branch ls                → branch:list
-///   opera <project> <branch> start           → branch:start
-///   opera <project> <branch> remove          → branch:remove
-///   opera <project> <branch> task <name>     → task:create
-///   opera <project> <branch> task ls         → task:list
-///   opera <project> <branch> <task> remove   → task:remove
-///   opera <project> <branch> <task> claude   → claude:spawn
-///   opera <project> <branch> <task> stop     → claude:stop
-async fn resolve_dynamic_command(args: &[String]) -> Result<()> {
-    let request = match args.len() {
+///   opera <project> start                    -> project:start
+///   opera <project> remove                   -> project:remove  [coming soon]
+///   opera <project> branch <name>            -> branch:create
+///   opera <project> branch ls                -> branch:list
+///   opera <project> <branch> start           -> branch:start
+///   opera <project> <branch> remove          -> branch:remove
+///   opera <project> <branch> task <name>     -> task:create     [coming soon]
+///   opera <project> <branch> task ls         -> task:list       [coming soon]
+///   opera <project> <branch> <task> remove   -> task:remove     [coming soon]
+///   opera <project> <branch> <task> claude   -> claude:spawn    [coming soon]
+///   opera <project> <branch> <task> stop     -> claude:stop     [coming soon]
+async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
+    let (args, force) = extract_flags(raw_args);
+
+    match args.len() {
+        // opera <project>
+        1 => {
+            print_project_help(&args[0]);
+            Ok(())
+        }
         2 => {
             let project = &args[0];
+
+            // opera <project> help
+            if is_help_flag(&args[1]) {
+                print_project_help(project);
+                return Ok(());
+            }
+
             match args[1].as_str() {
-                "start" => SocketRequest {
-                    command: "project:start".to_string(),
-                    payload: serde_json::json!({ "project": project }),
-                },
-                "remove" => SocketRequest {
-                    command: "project:remove".to_string(),
-                    payload: serde_json::json!({ "project": project }),
-                },
+                "start" => {
+                    let request = SocketRequest {
+                        command: "project:start".to_string(),
+                        payload: serde_json::json!({ "project": project }),
+                    };
+                    send_and_print("project:start", request).await
+                }
+                "remove" => {
+                    not_implemented(
+                        &format!("{project} remove"),
+                        "To remove a project, edit ~/.config/opera/opera.json and delete the entry.",
+                    )
+                }
+                "branch" => {
+                    // opera <project> branch (no further args)
+                    print_branch_subcommand_help(project);
+                    Ok(())
+                }
                 _ => {
-                    anyhow::bail!(
-                        "Unknown command: opera {} {}\nTry `opera --help`",
-                        args[0],
-                        args[1]
-                    );
+                    // opera <project> <branch> — show branch help
+                    print_branch_help(project, &args[1]);
+                    Ok(())
                 }
             }
         }
@@ -157,45 +307,67 @@ async fn resolve_dynamic_command(args: &[String]) -> Result<()> {
             let project = &args[0];
             match args[1].as_str() {
                 "branch" => {
+                    if is_help_flag(&args[2]) {
+                        print_branch_subcommand_help(project);
+                        return Ok(());
+                    }
                     if args[2] == "ls" {
-                        SocketRequest {
+                        let request = SocketRequest {
                             command: "branch:list".to_string(),
                             payload: serde_json::json!({ "project": project }),
-                        }
+                        };
+                        send_and_print("branch:list", request).await
                     } else {
-                        SocketRequest {
+                        let request = SocketRequest {
                             command: "branch:create".to_string(),
                             payload: serde_json::json!({
                                 "project": project,
                                 "branch": &args[2],
                             }),
-                        }
+                        };
+                        send_and_print("branch:create", request).await
                     }
                 }
                 _ => {
                     let branch = &args[1];
+
+                    // opera <project> <branch> help
+                    if is_help_flag(&args[2]) {
+                        print_branch_help(project, branch);
+                        return Ok(());
+                    }
+
                     match args[2].as_str() {
-                        "start" => SocketRequest {
-                            command: "branch:start".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                            }),
-                        },
-                        "remove" => SocketRequest {
-                            command: "branch:remove".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                            }),
-                        },
+                        "start" => {
+                            let request = SocketRequest {
+                                command: "branch:start".to_string(),
+                                payload: serde_json::json!({
+                                    "project": project,
+                                    "branch": branch,
+                                }),
+                            };
+                            send_and_print("branch:start", request).await
+                        }
+                        "remove" => {
+                            let request = SocketRequest {
+                                command: "branch:remove".to_string(),
+                                payload: serde_json::json!({
+                                    "project": project,
+                                    "branch": branch,
+                                    "force": force,
+                                }),
+                            };
+                            send_and_print("branch:remove", request).await
+                        }
+                        "task" => {
+                            // opera <project> <branch> task (no further args)
+                            print_task_help(project, branch);
+                            Ok(())
+                        }
                         _ => {
-                            anyhow::bail!(
-                                "Unknown command: opera {} {} {}\nTry `opera --help`",
-                                args[0],
-                                args[1],
-                                args[2]
-                            );
+                            // opera <project> <branch> <task> — show task help
+                            print_branch_help(project, branch);
+                            Ok(())
                         }
                     }
                 }
@@ -206,52 +378,37 @@ async fn resolve_dynamic_command(args: &[String]) -> Result<()> {
             let branch = &args[1];
             match args[2].as_str() {
                 "task" => {
+                    if is_help_flag(&args[3]) {
+                        print_task_help(project, branch);
+                        return Ok(());
+                    }
                     if args[3] == "ls" {
-                        SocketRequest {
-                            command: "task:list".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                            }),
-                        }
+                        not_implemented(
+                            &format!("{project} {branch} task ls"),
+                            "Task management is not yet implemented.",
+                        )
                     } else {
-                        SocketRequest {
-                            command: "task:create".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                                "task": &args[3],
-                            }),
-                        }
+                        not_implemented(
+                            &format!("{project} {branch} task {}", args[3]),
+                            "Task management is not yet implemented.",
+                        )
                     }
                 }
                 _ => {
                     let task = &args[2];
                     match args[3].as_str() {
-                        "remove" => SocketRequest {
-                            command: "task:remove".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                                "task": task,
-                            }),
-                        },
-                        "claude" => SocketRequest {
-                            command: "claude:spawn".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                                "task": task,
-                            }),
-                        },
-                        "stop" => SocketRequest {
-                            command: "claude:stop".to_string(),
-                            payload: serde_json::json!({
-                                "project": project,
-                                "branch": branch,
-                                "task": task,
-                            }),
-                        },
+                        "remove" => not_implemented(
+                            &format!("{project} {branch} {task} remove"),
+                            "Task management is not yet implemented.",
+                        ),
+                        "claude" => not_implemented(
+                            &format!("{project} {branch} {task} claude"),
+                            "Claude spawning is not yet implemented.",
+                        ),
+                        "stop" => not_implemented(
+                            &format!("{project} {branch} {task} stop"),
+                            "Claude spawning is not yet implemented.",
+                        ),
                         _ => {
                             anyhow::bail!(
                                 "Unknown command: opera {} {} {} {}\nTry `opera --help`",
@@ -268,17 +425,142 @@ async fn resolve_dynamic_command(args: &[String]) -> Result<()> {
         _ => {
             anyhow::bail!("Unknown command: opera {}\nTry `opera --help`", args.join(" "));
         }
-    };
-
-    send_and_print(request).await
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Output formatting
+// ---------------------------------------------------------------------------
+
+fn format_response(command: &str, data: &serde_json::Value) -> String {
+    match command {
+        "project:start" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let status = data["status"].as_str().unwrap_or("started");
+            let sessions = data["sessions"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let attach = data["attach"].as_str().unwrap_or("");
+
+            let verb = if status == "already_running" {
+                "already running"
+            } else {
+                "Started"
+            };
+
+            let session_list = if sessions.len() <= 4 {
+                sessions.join(", ")
+            } else {
+                format!(
+                    "{}, ... ({} total)",
+                    sessions[..3].join(", "),
+                    sessions.len()
+                )
+            };
+
+            let mut out = format!(
+                "{verb} project '{project}' ({} session{}: {session_list})",
+                sessions.len(),
+                if sessions.len() == 1 { "" } else { "s" },
+            );
+            if !attach.is_empty() {
+                out.push_str(&format!("\n  Attach: {attach}"));
+            }
+            out
+        }
+        "branch:create" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let worktree = data["worktreePath"].as_str().unwrap_or("");
+            let attach = data["attach"].as_str().unwrap_or("");
+
+            let mut out = format!("Created branch '{branch}' in project '{project}'");
+            if !worktree.is_empty() {
+                out.push_str(&format!("\n  Worktree: {worktree}"));
+            }
+            if !attach.is_empty() {
+                out.push_str(&format!("\n  Attach:   {attach}"));
+            }
+            out
+        }
+        "branch:start" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let attach = data["attach"].as_str().unwrap_or("");
+
+            let mut out = format!("Branch '{branch}' is ready (project '{project}')");
+            if !attach.is_empty() {
+                out.push_str(&format!("\n  Attach: {attach}"));
+            }
+            out
+        }
+        "branch:remove" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            format!("Removed branch '{branch}' from project '{project}'")
+        }
+        "branch:list" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branches = match data["branches"].as_array() {
+                Some(arr) => arr,
+                None => return format!("No branches found for project '{project}'"),
+            };
+            if branches.is_empty() {
+                return format!("No branches found for project '{project}'");
+            }
+
+            // Compute column widths
+            let names: Vec<&str> = branches
+                .iter()
+                .filter_map(|b| b["name"].as_str())
+                .collect();
+            let statuses: Vec<&str> = branches
+                .iter()
+                .filter_map(|b| b["status"].as_str())
+                .collect();
+            let worktrees: Vec<&str> = branches
+                .iter()
+                .map(|b| b["worktreePath"].as_str().unwrap_or("-"))
+                .collect();
+
+            let name_w = names.iter().map(|s| s.len()).max().unwrap_or(4).max(4);
+            let status_w = statuses.iter().map(|s| s.len()).max().unwrap_or(6).max(6);
+
+            let mut out = format!(
+                "{:<name_w$}  {:<status_w$}  WORKTREE\n",
+                "NAME", "STATUS",
+            );
+            for i in 0..branches.len() {
+                let name = names.get(i).unwrap_or(&"?");
+                let status = statuses.get(i).unwrap_or(&"?");
+                let wt = worktrees.get(i).unwrap_or(&"-");
+                out.push_str(&format!(
+                    "{:<name_w$}  {:<status_w$}  {}\n",
+                    name, status, wt,
+                ));
+            }
+            out.trim_end().to_string()
+        }
+        // Fallback: pretty-printed JSON for unknown/future commands
+        _ => serde_json::to_string_pretty(data).unwrap_or_else(|_| format!("{data}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
 
 fn socket_path() -> Result<PathBuf> {
     let cfg = config::load_config().context("Failed to load config")?;
     Ok(PathBuf::from(&cfg.socket_dir).join("opera.sock"))
 }
 
-async fn send_and_print(request: SocketRequest) -> Result<()> {
+async fn send_and_print(command: &str, request: SocketRequest) -> Result<()> {
     let path = socket_path().map_err(|e| {
         eprintln!("Config error: {e:#}");
         e
@@ -292,7 +574,7 @@ async fn send_and_print(request: SocketRequest) -> Result<()> {
 
     if response.ok {
         if let Some(data) = &response.data {
-            println!("{}", serde_json::to_string_pretty(data)?);
+            println!("{}", format_response(command, data));
         }
     } else {
         let msg = response.error.as_deref().unwrap_or("Unknown server error");

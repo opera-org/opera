@@ -2,8 +2,15 @@ use anyhow::{Context, Result};
 use std::process::Command;
 
 /// Build a `tmux` command targeting the per-project socket (`-L opera-<project>`).
+///
+/// Clears `TMUX` and `TMUX_SOCKET` so the new `-L` server starts with a clean
+/// environment. Without this, inheriting these vars from the parent shell causes
+/// gpakosz/.tmux (and similar configs) to send theme/option commands to the
+/// *original* tmux server instead of the opera `-L` server.
 pub fn tmux(project: &str) -> Command {
     let mut cmd = Command::new("tmux");
+    cmd.env_remove("TMUX");
+    cmd.env_remove("TMUX_SOCKET");
     cmd.arg("-L").arg(format!("opera-{project}"));
     cmd
 }

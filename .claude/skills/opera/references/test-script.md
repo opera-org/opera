@@ -142,7 +142,7 @@
 
 ---
 
-## Test 12: Cancel via button (deletes topic)
+## Test 12: Cancel via button (keep or delete topic)
 
 **Steps:**
 1. Create a throwaway task: `/task test-cancel Just testing cancel`
@@ -150,9 +150,10 @@
 3. Click **Cancel Task** on the plan message
 
 **Expected:**
-- Bot says "Task cancelled. Deleting topic..."
-- The `test-cancel` topic is deleted from the group
-- `/status` in General no longer shows `test-cancel`
+- Bot says "Task cancelled. Delete this topic?" with **Keep Topic** | **Delete Topic** buttons
+- Click **Keep Topic** → topic stays, buttons removed. User can type to reopen the task.
+- Or click **Delete Topic** → topic is deleted from the group
+- `/status` in General no longer shows `test-cancel` as active
 
 ---
 
@@ -277,8 +278,9 @@ This tests the full happy path through the auto-prompted chain.
 3. Send `/cancel` in the topic (not the button, the command)
 
 **Expected:**
-- Bot says "Cancelling task and deleting topic..."
-- Topic is deleted
+- Bot says "Task cancelled. Delete this topic?" with **Keep Topic** | **Delete Topic** buttons
+- Click **Delete Topic** → topic is deleted
+- Or click **Keep Topic** → topic stays, user can type to reopen
 
 ---
 

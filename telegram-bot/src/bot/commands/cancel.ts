@@ -1,5 +1,6 @@
 import type { Bot } from "grammy";
 import type { TaskManager } from "../../tasks/task-manager.ts";
+import { postCancelKeyboard } from "../keyboards.ts";
 
 export function registerCancelCommand(
 	bot: Bot,
@@ -20,17 +21,9 @@ export function registerCancelCommand(
 			return ctx.reply("Task is already finished.");
 		}
 
-		await ctx.reply("Cancelling task and deleting topic...");
 		await taskManager.cancel(task.id);
-
-		try {
-			await ctx.api.deleteForumTopic(task.chatId, task.topicId);
-		} catch {
-			try {
-				await ctx.api.closeForumTopic(task.chatId, task.topicId);
-			} catch {
-				// Already gone
-			}
-		}
+		await ctx.reply("Task cancelled. Delete this topic?", {
+			reply_markup: postCancelKeyboard(task.id),
+		});
 	});
 }

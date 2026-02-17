@@ -26,6 +26,12 @@ export function confirmPushKeyboard(taskId: string): InlineKeyboard {
 		.text("No, I'll handle it", `push_no:${taskId}`);
 }
 
+export function postCancelKeyboard(taskId: string): InlineKeyboard {
+	return new InlineKeyboard()
+		.text("Keep Topic", `cancel_keep:${taskId}`)
+		.text("Delete Topic", `cancel_delete:${taskId}`);
+}
+
 export function postPushKeyboard(taskId: string): InlineKeyboard {
 	return new InlineKeyboard()
 		.text("Close Topic", `close:${taskId}`)

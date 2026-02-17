@@ -3,6 +3,7 @@ import type { TaskManager } from "../../tasks/task-manager.ts";
 import {
 	confirmCommitKeyboard,
 	confirmPushKeyboard,
+	postCancelKeyboard,
 	postPushKeyboard,
 } from "../keyboards.ts";
 
@@ -60,14 +61,33 @@ export function registerApproveCallbacks(
 
 		await ctx.answerCallbackQuery({ text: "Task cancelled." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		await taskManager.cancel(taskId);
 
 		await ctx.api.sendMessage(
 			task.chatId,
-			"Task cancelled. Deleting topic...",
-			{ message_thread_id: task.topicId },
+			"Task cancelled. Delete this topic?",
+			{
+				message_thread_id: task.topicId,
+				reply_markup: postCancelKeyboard(taskId),
+			},
 		);
+	});
 
-		await taskManager.cancel(taskId);
+	bot.callbackQuery(/^cancel_keep:(.+)$/, async (ctx) => {
+		await ctx.answerCallbackQuery({ text: "Topic kept." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+	});
+
+	bot.callbackQuery(/^cancel_delete:(.+)$/, async (ctx) => {
+		const taskId = ctx.match[1] as string;
+		const task = taskManager.getTask(taskId);
+
+		if (!task) {
+			return ctx.answerCallbackQuery({ text: "Task not found." });
+		}
+
+		await ctx.answerCallbackQuery({ text: "Deleting topic..." });
+		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
 
 		try {
 			await ctx.api.deleteForumTopic(task.chatId, task.topicId);

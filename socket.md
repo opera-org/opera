@@ -272,9 +272,9 @@ The bot handles these error cases:
 
 Not yet implemented. The `/task` command in TG will send a command to the opera server (via a reverse socket or HTTP) to create a branch + worktree + tmux session. `/cancel` will notify the opera server to remove the branch. This allows users to create and manage branches from either the CLI or Telegram, with both sides staying in sync.
 
-### Pipeline integration for CLI-created branches (future)
+### Pipeline integration for CLI-created branches
 
-When the user is on Telegram (ran `opera afk`), branches synced from the CLI enter the planning phase in TG. After a branch topic is created, the bot prompts the user for a plan/prompt. The user responds in the topic, and the bot starts the pipeline (Claude Code CLI in the branch's tmux session). This follows the same task lifecycle as `/task`-created tasks. The key difference is that the branch already exists, so the pipeline skips branch/worktree creation and goes straight to planning in the existing worktree.
+When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the bot starts the planning pipeline. Currently uses the stub pipeline. When the real pipeline is implemented (Claude Code CLI in tmux), the same flow applies — the branch/worktree already exists, so it skips creation and goes straight to planning.
 
 ## Important notes
 

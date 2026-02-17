@@ -164,10 +164,14 @@ export class ProjectManager {
 					topicId: topic.message_thread_id,
 					projectId,
 				});
-				await api.sendMessage(chatId, `Branch <b>${branchName}</b> is ready.`, {
-					message_thread_id: topic.message_thread_id,
-					parse_mode: "HTML",
-				});
+				await api.sendMessage(
+					chatId,
+					`Branch <b>${branchName}</b> synced. Send a message here to start planning.`,
+					{
+						message_thread_id: topic.message_thread_id,
+						parse_mode: "HTML",
+					},
+				);
 			} catch (err) {
 				console.error(
 					`Failed to sync pending branch "${branchName}" for project "${project.projectName}":`,

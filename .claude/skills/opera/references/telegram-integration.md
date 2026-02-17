@@ -254,10 +254,10 @@ When branches are created/removed via the CLI (`opera <project> branch <name>`),
 ### TG → CLI (future)
 Not yet implemented. When a user runs `/task <name> <prompt>` in TG, the bot will send a command to the opera server (via a reverse socket or HTTP endpoint) to create a branch + worktree + tmux session. When a user runs `/cancel` on a task topic, the bot will notify the opera server to remove the branch + worktree. This enables full bidirectional branch management — users can create and manage branches from either the CLI or Telegram.
 
-### Pipeline integration for CLI-created branches (future)
-When the user is on Telegram (i.e. they ran `opera afk`), branches synced from the CLI should enter the planning phase in Telegram. After a branch topic is created (either immediately or via `pendingBranches` sync), the bot should prompt the user in the topic to provide a plan/prompt for the task. The user enters the prompt in the topic, and the bot starts the planning pipeline (Claude Code CLI in the branch's tmux session). This follows the same task lifecycle as `/task`-created tasks: `created → planning → plan_ready → approved → executing → ...`
+### Pipeline integration for CLI-created branches
+CLI-created branches enter the planning phase from Telegram. When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the topic-router picks it up (task status is `created`), sets the prompt, and calls `startPlanning()`. From there it follows the normal task lifecycle: `created → planning → plan_ready → approved → executing → ...`
 
-The key difference from `/task` is that the branch already exists (CLI created it), so the pipeline skips branch/worktree creation and goes straight to Claude Code planning in the existing worktree.
+Currently this uses the stub pipeline. When the real pipeline is implemented, the same flow applies — the only difference is that the branch/worktree already exists (CLI created it), so the pipeline skips branch creation and goes straight to Claude Code planning in the existing worktree.
 
 ## What Stays the Same
 

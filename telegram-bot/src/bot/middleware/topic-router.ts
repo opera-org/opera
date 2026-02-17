@@ -12,6 +12,14 @@ export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
 		const task = taskManager.getTaskByTopicId(threadId);
 		if (!task) return next();
 
+		// If task was created from CLI (no prompt yet), use the message as prompt and start planning
+		if (task.status === "created") {
+			task.prompt = text;
+			taskManager.updateTask(task);
+			await taskManager.startPlanning(task.id);
+			return;
+		}
+
 		// If awaiting changes, capture the message as feedback
 		if (task.status === "awaiting_changes") {
 			await taskManager.sendFeedback(task.id, text);

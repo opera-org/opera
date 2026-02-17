@@ -313,7 +313,7 @@ export class SocketServer {
 				});
 				await this.api.sendMessage(
 					project.chatId,
-					`Branch <b>${payload.branchName}</b> is ready.`,
+					`Branch <b>${payload.branchName}</b> synced. Send a message here to start planning.`,
 					{
 						message_thread_id: topic.message_thread_id,
 						parse_mode: "HTML",

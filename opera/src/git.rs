@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, Clone)]
@@ -45,18 +45,89 @@ pub fn list_worktrees(repo_root: &str) -> Result<Vec<WorktreeInfo>> {
     Ok(worktrees)
 }
 
-pub fn create_worktree(_repo_root: &str, _branch: &str, _target_dir: &str) -> Result<PathBuf> {
-    todo!("git worktree add for new branch")
+/// Create a git worktree for the given branch.
+/// Tries creating a new branch first; falls back to checking out an existing branch.
+pub fn create_worktree(repo_root: &str, branch: &str, target_dir: &str) -> Result<PathBuf> {
+    // Try creating a new branch with the worktree
+    let output = Command::new("git")
+        .args(["-C", repo_root, "worktree", "add", "-b", branch, target_dir])
+        .output()
+        .context("Failed to run git worktree add")?;
+
+    if output.status.success() {
+        return Ok(PathBuf::from(target_dir));
+    }
+
+    // Fallback: branch already exists, just check it out into the worktree
+    let output = Command::new("git")
+        .args(["-C", repo_root, "worktree", "add", target_dir, branch])
+        .output()
+        .context("Failed to run git worktree add (existing branch)")?;
+
+    if output.status.success() {
+        return Ok(PathBuf::from(target_dir));
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    anyhow::bail!("git worktree add failed: {stderr}")
 }
 
-pub fn copy_env_files(_source: &str, _target: &str, _env_files: &[String]) -> Result<()> {
-    todo!("Copy .env files from main worktree to new worktree")
+/// Copy env files from source worktree to target worktree.
+/// Silently skips files that don't exist in source.
+pub fn copy_env_files(source: &str, target: &str, env_files: &[String]) -> Result<()> {
+    let source = Path::new(source);
+    let target = Path::new(target);
+
+    for pattern in env_files {
+        let src_file = source.join(pattern);
+        if !src_file.exists() {
+            continue;
+        }
+        let dst_file = target.join(pattern);
+        if let Some(parent) = dst_file.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create dir {}", parent.display()))?;
+        }
+        std::fs::copy(&src_file, &dst_file)
+            .with_context(|| format!("Failed to copy {} to {}", src_file.display(), dst_file.display()))?;
+    }
+
+    Ok(())
 }
 
-pub fn remove_worktree(_repo_root: &str, _worktree_path: &str) -> Result<()> {
-    todo!("git worktree remove")
+/// Remove a git worktree. If `force` is true, uses `--force` flag.
+pub fn remove_worktree(repo_root: &str, worktree_path: &str, force: bool) -> Result<()> {
+    let mut args = vec!["-C", repo_root, "worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(worktree_path);
+
+    let output = Command::new("git")
+        .args(&args)
+        .output()
+        .context("Failed to run git worktree remove")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("git worktree remove failed: {stderr}");
+    }
+
+    Ok(())
 }
 
-pub fn is_worktree_dirty(_worktree_path: &str) -> Result<bool> {
-    todo!("git status --porcelain to check for uncommitted changes")
+/// Check if a worktree has uncommitted changes.
+pub fn is_worktree_dirty(worktree_path: &str) -> Result<bool> {
+    let output = Command::new("git")
+        .args(["-C", worktree_path, "status", "--porcelain"])
+        .output()
+        .context("Failed to run git status")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("git status failed: {stderr}");
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(!stdout.trim().is_empty())
 }

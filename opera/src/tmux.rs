@@ -76,8 +76,22 @@ pub fn kill_window(_project: &str, _session: &str, _window: &str) -> Result<()> 
     todo!("Kill a specific tmux window")
 }
 
-pub fn kill_session(_project: &str, _session: &str) -> Result<()> {
-    todo!("Kill an entire tmux session")
+/// Kill a tmux session. Idempotent — treats "session not found" as success.
+pub fn kill_session(project: &str, session: &str) -> Result<()> {
+    let output = tmux(project)
+        .args(["kill-session", "-t", session])
+        .output()
+        .context("Failed to run tmux kill-session")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Treat "session not found" as success (idempotent)
+        if !stderr.contains("session not found") {
+            anyhow::bail!("tmux kill-session failed: {stderr}");
+        }
+    }
+
+    Ok(())
 }
 
 pub fn kill_project(_project: &str) -> Result<()> {

@@ -169,6 +169,33 @@ export class SocketServer {
 			}
 		}
 
+		// Check for a previously removed project with the same name — reuse it
+		const removed = this.projectManager.getRemovedProjectByName(
+			payload.projectName,
+		);
+		if (removed) {
+			if (payload.chatId) {
+				removed.status = "active";
+				removed.chatId = payload.chatId;
+			} else {
+				removed.status = "pending_group";
+				removed.chatId = undefined;
+			}
+			removed.updatedAt = Date.now();
+			this.projectManager.updateProject(removed);
+			return {
+				ok: true,
+				data: {
+					projectId: removed.id,
+					projectName: removed.projectName,
+					status: removed.status,
+					...(removed.status === "pending_group"
+						? { deepLink: this.buildDeepLink(removed.projectName) }
+						: {}),
+				},
+			};
+		}
+
 		// With chatId: create active project directly (future automated path)
 		if (payload.chatId) {
 			const project = await this.projectManager.createProject({

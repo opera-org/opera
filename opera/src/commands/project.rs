@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use crate::git;
 use crate::socket::SocketResponse;
-use crate::state::{self, AppState, BranchState, BranchStatus, ProjectState, ProjectStatus};
+use crate::state::{AppState, BranchState, BranchStatus, ProjectState, ProjectStatus};
 use crate::tmux;
 
 pub async fn handle_init(
@@ -99,62 +99,12 @@ pub async fn handle_start(
         ("started", sessions_created)
     };
 
-    // Drop the lock before async I/O
-    let config = app.config.clone();
-    drop(app);
-
-    // Notify bot (best-effort). Bot is the source of truth for chatId.
-    let deep_link = notify_bot_project_create(&config, &project_name).await;
-
     SocketResponse::success(serde_json::json!({
         "project": project_name,
         "status": status,
         "sessions": sessions,
         "attach": format!("tmux -L opera-{project_name} attach"),
-        "deepLink": deep_link,
     }))
-}
-
-/// Send project:create to bot, capture deep link if project is pending.
-/// Also sends project:sync if the project is already active.
-/// Returns the deep link URL if the project needs group linking, or None.
-async fn notify_bot_project_create(
-    config: &crate::config::OperaConfig,
-    project_name: &str,
-) -> Option<String> {
-    if config.telegram.is_none() {
-        return None;
-    }
-
-    let resp = state::send_to_bot(config, "project:create", &serde_json::json!({
-        "projectName": project_name,
-    })).await;
-
-    match resp {
-        Ok(resp) if resp.ok => {
-            if let Some(data) = &resp.data {
-                let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
-                if status == "active" {
-                    // Project is already linked — sync it
-                    state::notify_bot(config, "project:sync", &serde_json::json!({
-                        "projectName": project_name,
-                    })).await;
-                    return None;
-                }
-                // Project is pending — return deep link
-                return data.get("deepLink").and_then(|v| v.as_str()).map(|s| s.to_string());
-            }
-            None
-        }
-        Ok(resp) => {
-            eprintln!("Bot returned error for project:create: {}", resp.error.unwrap_or_default());
-            None
-        }
-        Err(e) => {
-            eprintln!("Failed to notify bot (project:create): {e:#}");
-            None
-        }
-    }
 }
 
 fn update_project_state(

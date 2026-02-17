@@ -240,14 +240,14 @@ The bot handles these error cases:
 
 ### Manual group setup (current)
 
-1. User runs `opera <project> start` — opera server starts tmux sessions
-2. Opera server sends `project:create { projectName }` to the bot (no chatId)
+1. User runs `opera afk` — opera server enters AFK mode
+2. For each project without a linked TG group, opera server sends `project:create { projectName }` to the bot
 3. Bot creates pending project, returns deep link
-4. CLI prints the deep link for the user
+4. CLI prints the deep link(s) for the user
 5. User clicks deep link → selects/creates a TG group → Telegram adds the bot
 6. Bot receives `/start@bot <projectName>` → links the project to that group
 7. Project is now active — users can use `/task` in the group
-8. On subsequent `opera start`, `project:create` returns `status: "active"` (idempotent)
+8. On subsequent `opera afk`, `project:create` returns `status: "active"` (idempotent)
 
 ### Automated group setup (future)
 
@@ -269,4 +269,5 @@ The bot handles these error cases:
 - The bot detects being added to groups via Telegram's `my_chat_member` update as a **fallback**. The primary linking mechanism is the `/start@bot <projectName>` deep link handler.
 - The supergroup **must have forum topics enabled** for `/task` to work. The deep link requests `can_manage_topics` admin permission.
 - One socket connection can send multiple commands (separated by newlines). The bot processes them sequentially per connection.
-- The opera server uses `send_to_bot` (synchronous) for `project:create` to capture the deep link. For all other commands (`project:sync`, `branch:created`, `branch:removed`), it uses `notify_bot` (fire-and-forget, logs errors).
+- The opera server uses `send_to_bot` (synchronous) for `project:create` to capture the deep link response. For `branch:created`, `branch:removed`, and `project:sync`, it uses `notify_bot` (fire-and-forget, logs errors).
+- `project:create` and deep link flow are triggered by `opera afk`, not `opera start`. `project:start` is purely local (tmux + worktrees).

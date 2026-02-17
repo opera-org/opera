@@ -32,7 +32,7 @@ The bot is the **source of truth for chatId** — the opera server never stores 
 
 **Path A (automated, future):** During `opera init`, user authorizes Telegram. Opera server creates groups via tdlib, enables forum topics, adds the bot, and sends `project:create { projectName, chatId }` — project becomes active immediately.
 
-**Path B (manual, current):** `opera <project> start` sends `project:create { projectName }` (no chatId) to the bot. Bot creates a pending project and returns a deep link URL. CLI prints the link. User clicks it → selects/creates a TG group → Telegram adds the bot → bot auto-links the project via `/start` deep link payload or `my_chat_member` fallback.
+**Path B (manual, current):** `opera afk` sends `project:create { projectName }` (no chatId) for each unlinked project. Bot creates pending projects and returns deep link URLs. CLI prints the links. User clicks → selects/creates a TG group → Telegram adds the bot → bot auto-links the project via `/start` deep link payload or `my_chat_member` fallback. Note: `opera start` is purely local (tmux + worktrees) and does not interact with the bot.
 
 ### Phase 1: Basic Connection (done)
 - Opera Server reads bot socket path from config

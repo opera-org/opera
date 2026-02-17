@@ -165,6 +165,10 @@ export class ProjectManager {
 		return this.store.getByName(name);
 	}
 
+	getRemovedProjectByName(name: string) {
+		return this.store.getRemovedByName(name);
+	}
+
 	getProjectByChatId(chatId: number) {
 		return this.store.getByChatId(chatId);
 	}

@@ -5,6 +5,7 @@ export interface ProjectState {
 	projectName: string;
 	chatId?: number;
 	status: ProjectStatus;
+	pendingBranches?: string[];
 	createdAt: number;
 	updatedAt: number;
 }

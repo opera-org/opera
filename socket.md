@@ -154,7 +154,7 @@ Marks a project as removed.
 
 ### `branch:created`
 
-Notifies the bot that a new branch (git worktree + tmux session) was created. The bot looks up the project's chatId and sends a notification to the TG group.
+Notifies the bot that a new branch (git worktree + tmux session) was created. The bot creates a forum topic and task for the branch.
 
 **Request:**
 ```json
@@ -177,18 +177,20 @@ Notifies the bot that a new branch (git worktree + tmux session) was created. Th
 {"ok": true}
 ```
 
-**Error response (project not linked):**
+**Error response (project not found):**
 ```json
-{"ok": false, "error": "Project \"my-app\" not found or has no linked group"}
+{"ok": false, "error": "Project \"my-app\" not found"}
 ```
 
-**What the bot does:** Looks up the project by name, finds its chatId, sends a message to the group announcing the new branch.
+**What the bot does:**
+- **Project linked (has chatId):** Creates a forum topic named after the branch, creates a task linked to the topic, and posts "Branch \<name\> is ready." in the topic. Idempotent — skips if a task with the same name already exists.
+- **Project not linked (no chatId):** Stores the branch name in `project.pendingBranches`. When the project gets linked to a group, all pending branches are synced as forum topics automatically.
 
 ---
 
 ### `branch:removed`
 
-Notifies the bot that a branch was removed. Same pattern as `branch:created`.
+Notifies the bot that a branch was removed. The bot cancels the associated task and closes the forum topic.
 
 **Request:**
 ```json
@@ -211,7 +213,9 @@ Notifies the bot that a branch was removed. Same pattern as `branch:created`.
 {"ok": true}
 ```
 
-**What the bot does:** Looks up the project by name, finds its chatId, sends a message to the group announcing the branch removal.
+**What the bot does:**
+- **Project linked (has chatId):** Finds the active task matching the branch name, cancels it, deletes the forum topic, and posts a notification in the General topic.
+- **Project not linked (no chatId):** Removes the branch name from `project.pendingBranches`.
 
 ## Response format
 
@@ -256,12 +260,21 @@ The bot handles these error cases:
 3. Opera server sends `project:create { projectName, chatId }` — bot creates active project directly
 4. No deep link needed
 
-### Branch lifecycle
+### Branch lifecycle (CLI → TG)
 
 1. `opera <project> branch <name>` → opera server creates worktree + tmux
-2. Opera server sends `branch:created { projectName, branchName }` → bot posts notification
-3. `opera <project> <branch> remove` → opera server cleans up
-4. Opera server sends `branch:removed { projectName, branchName }` → bot posts notification
+2. Opera server sends `branch:created { projectName, branchName }` → bot creates forum topic + task (or stores in `pendingBranches` if project not linked)
+3. When project gets linked (deep link flow), all `pendingBranches` are synced as topics automatically
+4. `opera <project> <branch> remove` → opera server cleans up
+5. Opera server sends `branch:removed { projectName, branchName }` → bot cancels task + deletes topic (or removes from `pendingBranches`)
+
+### Branch lifecycle (TG → CLI, future)
+
+Not yet implemented. The `/task` command in TG will send a command to the opera server (via a reverse socket or HTTP) to create a branch + worktree + tmux session. `/cancel` will notify the opera server to remove the branch. This allows users to create and manage branches from either the CLI or Telegram, with both sides staying in sync.
+
+### Pipeline integration for CLI-created branches (future)
+
+When the user is on Telegram (ran `opera afk`), branches synced from the CLI enter the planning phase in TG. After a branch topic is created, the bot prompts the user for a plan/prompt. The user responds in the topic, and the bot starts the pipeline (Claude Code CLI in the branch's tmux session). This follows the same task lifecycle as `/task`-created tasks. The key difference is that the branch already exists, so the pipeline skips branch/worktree creation and goes straight to planning in the existing worktree.
 
 ## Important notes
 

@@ -143,7 +143,7 @@ Syncs all active tasks as forum topics. Response: `{ "ok": true }`
 Response: `{ "ok": true, "data": { "projectId": "uuid" } }`
 
 ### `branch:created`
-Notifies the bot that a branch was created. Bot looks up the project's chatId from its own store and sends a message to the TG group.
+Notifies the bot that a branch was created. If the project is linked to a TG group, the bot creates a forum topic + task immediately. If not linked yet, the branch is stored in `pendingBranches` and synced when the project gets linked.
 
 ```json
 {
@@ -154,7 +154,7 @@ Notifies the bot that a branch was created. Bot looks up the project's chatId fr
 Response: `{ "ok": true }`
 
 ### `branch:removed`
-Notifies the bot that a branch was removed. Bot looks up the project's chatId from its own store.
+Notifies the bot that a branch was removed. If the project is linked, the bot cancels the task and deletes the forum topic. If not linked, removes the branch from `pendingBranches`.
 
 ```json
 {
@@ -239,6 +239,25 @@ Supergroup: my-app (chatId: -1002345678901)
 ├── Topic: fix-payments — another branch
 └── Topic: ui-redesign — another branch
 ```
+
+## Branch ↔ Forum Topic Sync
+
+Branches and forum topics are kept in sync bidirectionally. A branch in the CLI maps to a forum topic (task) in Telegram. Actions on either side are reflected on the other.
+
+### CLI → TG (implemented)
+When branches are created/removed via the CLI (`opera <project> branch <name>`), the opera server notifies the bot via `branch:created` / `branch:removed` socket commands. The bot:
+- **Creates** a forum topic + task when a branch is created (if project is linked)
+- **Stores** branch names in `pendingBranches` if the project isn't linked yet — these are automatically synced as topics when the project gets linked
+- **Cancels** the task and deletes the forum topic when a branch is removed
+- **Removes** from `pendingBranches` if the project isn't linked
+
+### TG → CLI (future)
+Not yet implemented. When a user runs `/task <name> <prompt>` in TG, the bot will send a command to the opera server (via a reverse socket or HTTP endpoint) to create a branch + worktree + tmux session. When a user runs `/cancel` on a task topic, the bot will notify the opera server to remove the branch + worktree. This enables full bidirectional branch management — users can create and manage branches from either the CLI or Telegram.
+
+### Pipeline integration for CLI-created branches (future)
+When the user is on Telegram (i.e. they ran `opera afk`), branches synced from the CLI should enter the planning phase in Telegram. After a branch topic is created (either immediately or via `pendingBranches` sync), the bot should prompt the user in the topic to provide a plan/prompt for the task. The user enters the prompt in the topic, and the bot starts the planning pipeline (Claude Code CLI in the branch's tmux session). This follows the same task lifecycle as `/task`-created tasks: `created → planning → plan_ready → approved → executing → ...`
+
+The key difference from `/task` is that the branch already exists (CLI created it), so the pipeline skips branch/worktree creation and goes straight to Claude Code planning in the existing worktree.
 
 ## What Stays the Same
 

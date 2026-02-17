@@ -3,6 +3,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Api } from "grammy";
 import type { ProjectManager } from "../projects/project-manager.ts";
+import type { TaskManager } from "../tasks/task-manager.ts";
 import type { SocketCommand, SocketResponse } from "./types.ts";
 
 export class SocketServer {
@@ -11,6 +12,7 @@ export class SocketServer {
 	constructor(
 		private socketPath: string,
 		private projectManager: ProjectManager,
+		private taskManager: TaskManager,
 		private api: Api,
 		private botUsername: string,
 	) {}
@@ -279,24 +281,59 @@ export class SocketServer {
 		branchName: string;
 	}): Promise<SocketResponse> {
 		const project = this.projectManager.getProjectByName(payload.projectName);
-		if (!project?.chatId) {
+		if (!project) {
 			return {
 				ok: false,
-				error: `Project "${payload.projectName}" not found or has no linked group`,
+				error: `Project "${payload.projectName}" not found`,
 			};
 		}
 
-		try {
-			await this.api.sendMessage(
-				project.chatId,
-				`Branch <code>${payload.branchName}</code> created in project <b>${payload.projectName}</b>`,
-				{ parse_mode: "HTML" },
+		// Project linked — create forum topic + task immediately
+		if (project.chatId) {
+			// Skip if a task with this name already exists
+			const existing = this.taskManager.getActiveTaskByNameAndProject(
+				payload.branchName,
+				project.id,
 			);
-			return { ok: true };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			return { ok: false, error: message };
+			if (existing) {
+				return { ok: true };
+			}
+
+			try {
+				const topic = await this.api.createForumTopic(
+					project.chatId,
+					payload.branchName,
+				);
+				await this.taskManager.createTask({
+					taskName: payload.branchName,
+					prompt: "Branch created via CLI",
+					chatId: project.chatId,
+					topicId: topic.message_thread_id,
+					projectId: project.id,
+				});
+				await this.api.sendMessage(
+					project.chatId,
+					`Branch <b>${payload.branchName}</b> is ready.`,
+					{
+						message_thread_id: topic.message_thread_id,
+						parse_mode: "HTML",
+					},
+				);
+				return { ok: true };
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				return { ok: false, error: message };
+			}
 		}
+
+		// Project not linked — store branch for later sync
+		const branches = project.pendingBranches ?? [];
+		if (!branches.includes(payload.branchName)) {
+			branches.push(payload.branchName);
+			project.pendingBranches = branches;
+			this.projectManager.updateProject(project);
+		}
+		return { ok: true };
 	}
 
 	private async handleBranchRemoved(payload: {
@@ -304,24 +341,55 @@ export class SocketServer {
 		branchName: string;
 	}): Promise<SocketResponse> {
 		const project = this.projectManager.getProjectByName(payload.projectName);
-		if (!project?.chatId) {
+		if (!project) {
 			return {
 				ok: false,
-				error: `Project "${payload.projectName}" not found or has no linked group`,
+				error: `Project "${payload.projectName}" not found`,
 			};
 		}
 
-		try {
-			await this.api.sendMessage(
-				project.chatId,
-				`Branch <code>${payload.branchName}</code> removed from project <b>${payload.projectName}</b>`,
-				{ parse_mode: "HTML" },
+		// Project linked — cancel task + close forum topic
+		if (project.chatId) {
+			const task = this.taskManager.getActiveTaskByNameAndProject(
+				payload.branchName,
+				project.id,
 			);
+
+			if (task) {
+				await this.taskManager.cancel(task.id);
+
+				if (task.topicId) {
+					try {
+						await this.api.deleteForumTopic(project.chatId, task.topicId);
+					} catch {
+						// Topic may already be deleted — ignore
+					}
+				}
+			}
+
+			try {
+				await this.api.sendMessage(
+					project.chatId,
+					`Branch <code>${payload.branchName}</code> removed from project <b>${payload.projectName}</b>`,
+					{ parse_mode: "HTML" },
+				);
+			} catch {
+				// Best-effort notification
+			}
+
 			return { ok: true };
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			return { ok: false, error: message };
 		}
+
+		// Project not linked — remove from pendingBranches
+		const branches = project.pendingBranches ?? [];
+		const idx = branches.indexOf(payload.branchName);
+		if (idx !== -1) {
+			branches.splice(idx, 1);
+			project.pendingBranches = branches.length > 0 ? branches : undefined;
+			this.projectManager.updateProject(project);
+		}
+
+		return { ok: true };
 	}
 
 	private buildDeepLink(projectName: string): string {

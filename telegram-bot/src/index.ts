@@ -33,6 +33,7 @@ async function main() {
 	const socketServer = new SocketServer(
 		config.OPERA_SOCKET_PATH,
 		projectManager,
+		taskManager,
 		bot.api,
 		me.username,
 	);

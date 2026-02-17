@@ -46,21 +46,26 @@ export class SocketServer {
 
 	private handleConnection(conn: Socket): void {
 		let buffer = "";
+		let processing: Promise<void> = Promise.resolve();
 
 		conn.on("data", (chunk) => {
 			buffer += chunk.toString();
 
 			// Process complete lines (newline-delimited JSON)
+			const lines: string[] = [];
 			let newlineIdx = buffer.indexOf("\n");
 			while (newlineIdx !== -1) {
 				const line = buffer.slice(0, newlineIdx).trim();
 				buffer = buffer.slice(newlineIdx + 1);
-
 				if (line.length > 0) {
-					this.processMessage(line, conn);
+					lines.push(line);
 				}
-
 				newlineIdx = buffer.indexOf("\n");
+			}
+
+			// Chain messages sequentially to prevent interleaved responses
+			for (const line of lines) {
+				processing = processing.then(() => this.processMessage(line, conn));
 			}
 		});
 

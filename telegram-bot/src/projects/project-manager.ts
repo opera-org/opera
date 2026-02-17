@@ -20,7 +20,6 @@ export class ProjectManager {
 			id: crypto.randomUUID(),
 			projectName: params.projectName,
 			status: "active",
-			createdBy: 0, // Set by opera server, not relevant for socket-created projects
 			chatId: params.chatId,
 			createdAt: Date.now(),
 			updatedAt: Date.now(),
@@ -36,7 +35,6 @@ export class ProjectManager {
 			id: crypto.randomUUID(),
 			projectName: params.projectName,
 			status: "pending_group",
-			createdBy: 0,
 			createdAt: Date.now(),
 			updatedAt: Date.now(),
 		};

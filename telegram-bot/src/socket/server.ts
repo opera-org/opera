@@ -1,5 +1,6 @@
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { dirname } from "node:path";
 import type { Api } from "grammy";
 import type { ProjectManager } from "../projects/project-manager.ts";
 import type { SocketCommand, SocketResponse } from "./types.ts";
@@ -14,6 +15,10 @@ export class SocketServer {
 	) {}
 
 	start(): void {
+		// Ensure parent directory exists
+		const parentDir = dirname(this.socketPath);
+		mkdirSync(parentDir, { recursive: true });
+
 		// Remove stale socket file from previous runs
 		if (existsSync(this.socketPath)) {
 			unlinkSync(this.socketPath);
@@ -94,6 +99,10 @@ export class SocketServer {
 				return this.handleProjectSync(msg.payload);
 			case "project:remove":
 				return this.handleProjectRemove(msg.payload);
+			case "branch:created":
+				return this.handleBranchCreated(msg.payload);
+			case "branch:removed":
+				return this.handleBranchRemoved(msg.payload);
 			default:
 				return {
 					ok: false,
@@ -108,9 +117,19 @@ export class SocketServer {
 	}): Promise<SocketResponse> {
 		const existing = this.projectManager.getProjectByName(payload.projectName);
 		if (existing) {
+			// Idempotent: if same chatId, return success with existing data
+			if (existing.chatId === payload.chatId) {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+					},
+				};
+			}
 			return {
 				ok: false,
-				error: `Project "${payload.projectName}" already exists`,
+				error: `Project "${payload.projectName}" already exists with a different chatId`,
 			};
 		}
 
@@ -165,6 +184,42 @@ export class SocketServer {
 			ok: true,
 			data: { projectId: project.id },
 		};
+	}
+
+	private async handleBranchCreated(payload: {
+		projectName: string;
+		branchName: string;
+		chatId: number;
+	}): Promise<SocketResponse> {
+		try {
+			await this.api.sendMessage(
+				payload.chatId,
+				`Branch <code>${payload.branchName}</code> created in project <b>${payload.projectName}</b>`,
+				{ parse_mode: "HTML" },
+			);
+			return { ok: true };
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return { ok: false, error: message };
+		}
+	}
+
+	private async handleBranchRemoved(payload: {
+		projectName: string;
+		branchName: string;
+		chatId: number;
+	}): Promise<SocketResponse> {
+		try {
+			await this.api.sendMessage(
+				payload.chatId,
+				`Branch <code>${payload.branchName}</code> removed from project <b>${payload.projectName}</b>`,
+				{ parse_mode: "HTML" },
+			);
+			return { ok: true };
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return { ok: false, error: message };
+		}
 	}
 
 	private send(conn: Socket, response: SocketResponse): void {

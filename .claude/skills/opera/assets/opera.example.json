@@ -5,7 +5,7 @@
       "windows": ["editor", "dev-server", "tests"],
       "envCopyPatterns": [".env", ".env.local"],
       "defaultBranch": "main",
-      "telegramChatId": -1002345678901
+      "chatId": -1002345678901
     },
     "side-project": {
       "rootDir": "~/.dev/side-project",

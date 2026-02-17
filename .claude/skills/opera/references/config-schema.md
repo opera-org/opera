@@ -29,8 +29,8 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
       "defaultBranch": "string",
 
       // Telegram supergroup chat ID for this project (optional)
-      // Set after linking via TG bot
-      "telegramChatId": "number (optional)"
+      // Set when linking project to a TG group
+      "chatId": "number (optional)"
     }
   },
 
@@ -99,7 +99,7 @@ pub struct ProjectConfig {
     pub env_copy_patterns: Vec<String>,
     #[serde(default = "default_branch")]
     pub default_branch: String,
-    pub telegram_chat_id: Option<i64>,
+    pub chat_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

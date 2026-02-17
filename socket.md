@@ -5,7 +5,7 @@ The Telegram bot server exposes a unix socket for the opera CLI/server to commun
 ## Connection
 
 - **Transport:** Unix domain socket (not TCP)
-- **Socket path:** `./telegram-bot/data/opera.sock` (configurable via `OPERA_SOCKET_PATH` env var in the bot's `.env`)
+- **Socket path:** `~/.local/share/opera/bot.sock` (configurable via `OPERA_SOCKET_PATH` env var in the bot's `.env`)
 - **The bot must be running** for the socket to exist. It creates the socket file on startup and removes it on shutdown.
 
 ## Protocol
@@ -43,7 +43,7 @@ function sendCommand(socketPath: string, command: object): Promise<object> {
 }
 
 // Usage:
-const result = await sendCommand("./telegram-bot/data/opera.sock", {
+const result = await sendCommand("~/.local/share/opera/bot.sock", {
   command: "project:create",
   payload: { projectName: "my-app", chatId: -1002345678901 },
 });
@@ -54,7 +54,7 @@ const result = await sendCommand("./telegram-bot/data/opera.sock", {
 
 ```bash
 echo '{"command":"project:create","payload":{"projectName":"test","chatId":-100123}}' \
-  | nc -U ./telegram-bot/data/opera.sock
+  | nc -U ~/.local/share/opera/bot.sock
 ```
 
 ## Commands
@@ -94,8 +94,10 @@ Creates a new project linked to a Telegram supergroup. Call this after the opera
 
 **Error responses:**
 ```json
-{"ok": false, "error": "Project \"my-app\" already exists"}
+{"ok": false, "error": "Project \"my-app\" already exists with a different chatId"}
 ```
+
+**Idempotent:** If the project already exists with the same `chatId`, returns success with the existing project data. Only errors if the `chatId` conflicts.
 
 **What the bot does:** Creates a ProjectState with status `active`, persists it to `./telegram-bot/data/projects.json`. The group is now linked — users can run `/task <name> <prompt>` in the group to create tasks (forum topics).
 
@@ -161,6 +163,68 @@ Marks a project as removed.
 
 **What the bot does:** Sets the project's status to `removed` in the store. Does not delete the Telegram group or its topics.
 
+---
+
+### `branch:created`
+
+Notifies the bot that a new branch (git worktree + tmux session) was created. The bot sends a notification message to the project's Telegram group.
+
+**Request:**
+```json
+{
+  "command": "branch:created",
+  "payload": {
+    "projectName": "my-app",
+    "branchName": "auth-refactor",
+    "chatId": -1002345678901
+  }
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `projectName` | string | Project name |
+| `branchName` | string | Branch that was created |
+| `chatId` | number | Telegram chat ID of the project's supergroup |
+
+**Success response:**
+```json
+{"ok": true}
+```
+
+**What the bot does:** Sends a message to the project's Telegram group (General topic) announcing the new branch.
+
+---
+
+### `branch:removed`
+
+Notifies the bot that a branch was removed. The bot sends a notification message to the project's Telegram group.
+
+**Request:**
+```json
+{
+  "command": "branch:removed",
+  "payload": {
+    "projectName": "my-app",
+    "branchName": "auth-refactor",
+    "chatId": -1002345678901
+  }
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `projectName` | string | Project name |
+| `branchName` | string | Branch that was removed |
+| `chatId` | number | Telegram chat ID of the project's supergroup |
+
+**Success response:**
+```json
+{"ok": true}
+```
+
+**What the bot does:** Sends a message to the project's Telegram group (General topic) announcing the branch removal.
+
 ## Response format
 
 Every response is one of:
@@ -186,12 +250,14 @@ The bot handles these error cases:
 
 ## Expected integration flow
 
-1. User runs `opera init` — creates project config locally
-2. User runs `opera afk` — opera server starts up
-3. Opera server creates a Telegram supergroup with forum topics enabled and adds the bot as admin (via GramJS, tdlib, or any other method)
-4. Opera server sends `project:create` to the socket with the `projectName` and `chatId` from the created group
-5. Bot links the project — users can now use `/task` in the group
-6. When tasks have state to sync, opera server sends `project:sync`
+1. User adds project to `opera.json` with a `chatId` (Telegram supergroup linked to the project)
+2. User runs `opera <project> start` — opera server starts tmux sessions
+3. Opera server sends `project:create` + `project:sync` to the bot socket (idempotent — safe to call on every start)
+4. Bot links the project — users can now use `/task` in the group
+5. User runs `opera <project> branch <name>` — opera server creates worktree + tmux session
+6. Opera server sends `branch:created` to the bot — bot posts notification in the TG group
+7. User runs `opera <project> <branch> remove` — opera server cleans up
+8. Opera server sends `branch:removed` to the bot — bot posts notification in the TG group
 
 ## Important notes
 

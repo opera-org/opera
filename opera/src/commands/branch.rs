@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use crate::git;
 use crate::socket::SocketResponse;
-use crate::state::{AppState, BranchState, BranchStatus};
+use crate::state::{self, AppState, BranchState, BranchStatus};
 use crate::tmux;
 
 pub async fn handle_create(
@@ -107,6 +107,19 @@ pub async fn handle_create(
 
     if let Err(e) = app.persist() {
         return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    // Extract what we need for bot notification, then drop the lock
+    let config = app.config.clone();
+    let chat_id = project_config.chat_id;
+    drop(app);
+
+    if let Some(chat_id) = chat_id {
+        state::notify_bot(&config, "branch:created", &serde_json::json!({
+            "projectName": project_name,
+            "branchName": branch,
+            "chatId": chat_id,
+        })).await;
     }
 
     SocketResponse::success(serde_json::json!({
@@ -261,6 +274,19 @@ pub async fn handle_remove(
 
     if let Err(e) = app.persist() {
         return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    // Extract what we need for bot notification, then drop the lock
+    let config = app.config.clone();
+    let chat_id = project_config.chat_id;
+    drop(app);
+
+    if let Some(chat_id) = chat_id {
+        state::notify_bot(&config, "branch:removed", &serde_json::json!({
+            "projectName": project_name,
+            "branchName": branch,
+            "chatId": chat_id,
+        })).await;
     }
 
     SocketResponse::success(serde_json::json!({

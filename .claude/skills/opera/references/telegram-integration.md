@@ -15,7 +15,7 @@ Bot Server (bun run src/index.ts)
 │   ├── Listeners: chat-member (auto-link on bot join)
 │   └── Callback queries: approve/reject/stage/commit/push keyboards
 ├── Socket Server (Unix socket, NDJSON)
-│   └── Commands: project:create, project:sync, project:remove
+│   └── Commands: project:create, project:sync, project:remove, branch:created, branch:removed
 ├── Managers
 │   ├── TaskManager (state machine: created → planning → ... → pushed/cancelled)
 │   └── ProjectManager (pending_group → active → removed)
@@ -84,9 +84,9 @@ The Opera server maintains a mapping layer when communicating with the bot:
 When Opera sends `branch:sync { branchName: "auth-refactor" }` to the bot, the bot treats
 this as syncing a task with `taskName: "auth-refactor"`.
 
-## Bot Socket Commands — Existing
+## Bot Socket Commands — Implemented
 
-These are already implemented in `telegram-bot/src/socket/server.ts`:
+These are implemented in `telegram-bot/src/socket/server.ts`:
 
 ### `project:create`
 ```json
@@ -96,6 +96,8 @@ These are already implemented in `telegram-bot/src/socket/server.ts`:
 }
 ```
 Response: `{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app" } }`
+
+**Idempotent:** If project exists with the same `chatId`, returns success with existing data.
 
 ### `project:sync`
 ```json
@@ -115,9 +117,31 @@ Syncs all active tasks as forum topics. Response: `{ "ok": true }`
 ```
 Response: `{ "ok": true, "data": { "projectId": "uuid" } }`
 
-## Bot Socket Commands — New
+### `branch:created`
+Notifies the bot that a branch was created. Sends a message to the project's TG group.
 
-These need to be added to the bot:
+```json
+{
+  "command": "branch:created",
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor", "chatId": -1002345678901 }
+}
+```
+Response: `{ "ok": true }`
+
+### `branch:removed`
+Notifies the bot that a branch was removed. Sends a message to the project's TG group.
+
+```json
+{
+  "command": "branch:removed",
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor", "chatId": -1002345678901 }
+}
+```
+Response: `{ "ok": true }`
+
+## Bot Socket Commands — Planned
+
+These will be added in future phases:
 
 ### `branch:sync`
 Sync a branch's state to a TG forum topic. Creates the topic if it doesn't exist.

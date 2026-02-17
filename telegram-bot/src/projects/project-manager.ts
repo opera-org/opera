@@ -29,6 +29,21 @@ export class ProjectManager {
 		return project;
 	}
 
+	async createPendingProject(params: {
+		projectName: string;
+	}): Promise<ProjectState> {
+		const project: ProjectState = {
+			id: crypto.randomUUID(),
+			projectName: params.projectName,
+			status: "pending_group",
+			createdBy: 0,
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+		};
+		this.store.set(project);
+		return project;
+	}
+
 	async linkGroup(projectId: string, chatId: number): Promise<void> {
 		const project = this.store.get(projectId);
 		if (!project) return;

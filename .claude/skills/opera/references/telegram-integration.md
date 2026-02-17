@@ -24,14 +24,20 @@ Bot Server (bun run src/index.ts)
     └── ProjectStore → ./data/projects.json
 ```
 
-## Gradual Integration Strategy
+## Integration Strategy
 
-The bot stays as-is. Opera Server connects to the bot's existing socket as a **client**:
+The bot is the **source of truth for chatId** — the opera server never stores or passes Telegram chat IDs (except via the future automated path). The opera server connects to the bot's Unix socket as a client.
 
-### Phase 1: Basic Connection
+### Group Linking — Two Paths
+
+**Path A (automated, future):** During `opera init`, user authorizes Telegram. Opera server creates groups via tdlib, enables forum topics, adds the bot, and sends `project:create { projectName, chatId }` — project becomes active immediately.
+
+**Path B (manual, current):** `opera <project> start` sends `project:create { projectName }` (no chatId) to the bot. Bot creates a pending project and returns a deep link URL. CLI prints the link. User clicks it → selects/creates a TG group → Telegram adds the bot → bot auto-links the project via `/start` deep link payload or `my_chat_member` fallback.
+
+### Phase 1: Basic Connection (done)
 - Opera Server reads bot socket path from config
-- Sends existing `project:create`, `project:sync`, `project:remove` commands
-- No changes to bot code
+- Sends `project:create`, `project:sync`, `project:remove`, `branch:created`, `branch:removed`
+- `project:create` captures deep link for manual flow; `project:sync` only fires if project is active
 
 ### Phase 2: New Socket Commands
 Add new commands to the bot's socket server:
@@ -89,15 +95,34 @@ this as syncing a task with `taskName: "auth-refactor"`.
 These are implemented in `telegram-bot/src/socket/server.ts`:
 
 ### `project:create`
+
+**Without chatId (manual deep link flow — current):**
+```json
+{
+  "command": "project:create",
+  "payload": { "projectName": "my-app" }
+}
+```
+
+**With chatId (automated flow — future, via tdlib):**
 ```json
 {
   "command": "project:create",
   "payload": { "projectName": "my-app", "chatId": -1002345678901 }
 }
 ```
-Response: `{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app" } }`
 
-**Idempotent:** If project exists with the same `chatId`, returns success with existing data.
+**Response (pending — needs group linking):**
+```json
+{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app", "status": "pending_group", "deepLink": "https://t.me/bot?startgroup=my-app&admin=..." } }
+```
+
+**Response (active — already linked):**
+```json
+{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app", "status": "active" } }
+```
+
+**Idempotent:** If project is active, returns success. If pending, returns deep link again. Only errors on chatId conflict.
 
 ### `project:sync`
 ```json
@@ -118,23 +143,23 @@ Syncs all active tasks as forum topics. Response: `{ "ok": true }`
 Response: `{ "ok": true, "data": { "projectId": "uuid" } }`
 
 ### `branch:created`
-Notifies the bot that a branch was created. Sends a message to the project's TG group.
+Notifies the bot that a branch was created. Bot looks up the project's chatId from its own store and sends a message to the TG group.
 
 ```json
 {
   "command": "branch:created",
-  "payload": { "projectName": "my-app", "branchName": "auth-refactor", "chatId": -1002345678901 }
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor" }
 }
 ```
 Response: `{ "ok": true }`
 
 ### `branch:removed`
-Notifies the bot that a branch was removed. Sends a message to the project's TG group.
+Notifies the bot that a branch was removed. Bot looks up the project's chatId from its own store.
 
 ```json
 {
   "command": "branch:removed",
-  "payload": { "projectName": "my-app", "branchName": "auth-refactor", "chatId": -1002345678901 }
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor" }
 }
 ```
 Response: `{ "ok": true }`

@@ -72,7 +72,6 @@ impl TestProject {
                 windows,
                 env_files,
                 setup_command: None,
-                chat_id: None,
             },
         );
         OperaConfig {

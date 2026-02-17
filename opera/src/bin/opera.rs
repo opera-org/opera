@@ -471,6 +471,9 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
             if !attach.is_empty() {
                 out.push_str(&format!("\n  Attach: {attach}"));
             }
+            if let Some(link) = data["deepLink"].as_str() {
+                out.push_str(&format!("\n\n  To link a Telegram group, open this link:\n  {link}"));
+            }
             out
         }
         "branch:create" => {

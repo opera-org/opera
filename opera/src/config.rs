@@ -34,9 +34,6 @@ pub struct ProjectConfig {
 
     #[serde(default)]
     pub setup_command: Option<String>,
-
-    #[serde(default)]
-    pub chat_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

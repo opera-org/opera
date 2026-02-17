@@ -61,7 +61,6 @@ impl TestProject {
                 windows,
                 env_files: vec![],
                 setup_command: None,
-                chat_id: None,
             },
         );
         OperaConfig {

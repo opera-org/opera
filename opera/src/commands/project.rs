@@ -54,92 +54,107 @@ pub async fn handle_start(
     let windows = &project_config.windows;
 
     // Check if tmux socket already exists for this project
-    if tmux::socket_exists(&project_name) {
-        // Already running — just update state and tell user to attach
+    let (status, sessions) = if tmux::socket_exists(&project_name) {
+        // Already running — just update state
         let sessions = tmux::list_sessions(&project_name).unwrap_or_default();
         update_project_state(&mut app, &project_name, root_dir, &sessions);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
+        ("already_running", sessions)
+    } else {
+        // Discover existing git worktrees
+        let worktrees = match git::list_worktrees(root_dir) {
+            Ok(wt) => wt,
+            Err(e) => {
+                return SocketResponse::error(format!("Failed to list worktrees: {e}"));
+            }
+        };
 
-        let config = app.config.clone();
-        let chat_id = project_config.chat_id;
-        drop(app);
-
-        if let Some(chat_id) = chat_id {
-            state::notify_bot(&config, "project:create", &serde_json::json!({
-                "projectName": project_name,
-                "chatId": chat_id,
-            })).await;
-            state::notify_bot(&config, "project:sync", &serde_json::json!({
-                "projectName": project_name,
-            })).await;
+        // Create the main/default branch session first (this starts the tmux server)
+        if let Err(e) = tmux::create_branch_session(&project_name, default_branch, root_dir, windows) {
+            return SocketResponse::error(format!("Failed to create main session: {e}"));
         }
 
-        return SocketResponse::success(serde_json::json!({
-            "project": project_name,
-            "status": "already_running",
-            "sessions": sessions,
-            "attach": format!("tmux -L opera-{project_name} attach"),
-        }));
-    }
+        let mut sessions_created = vec![default_branch.clone()];
 
-    // Discover existing git worktrees
-    let worktrees = match git::list_worktrees(root_dir) {
-        Ok(wt) => wt,
-        Err(e) => {
-            return SocketResponse::error(format!("Failed to list worktrees: {e}"));
+        // Create sessions for any other worktree branches
+        for wt in &worktrees {
+            if wt.branch == *default_branch {
+                continue;
+            }
+            let dir = wt.path.to_string_lossy();
+            if let Err(e) = tmux::create_branch_session(&project_name, &wt.branch, &dir, windows) {
+                eprintln!("Warning: failed to create session for branch '{}': {e}", wt.branch);
+                continue;
+            }
+            sessions_created.push(wt.branch.clone());
         }
+
+        // Update state
+        update_project_state(&mut app, &project_name, root_dir, &sessions_created);
+        if let Err(e) = app.persist() {
+            return SocketResponse::error(format!("Failed to persist state: {e}"));
+        }
+        ("started", sessions_created)
     };
 
-    // Create the main/default branch session first (this starts the tmux server)
-    if let Err(e) = tmux::create_branch_session(&project_name, default_branch, root_dir, windows) {
-        return SocketResponse::error(format!("Failed to create main session: {e}"));
-    }
-
-    let mut sessions_created = vec![default_branch.clone()];
-
-    // Create sessions for any other worktree branches
-    for wt in &worktrees {
-        if wt.branch == *default_branch {
-            continue;
-        }
-        let dir = wt.path.to_string_lossy();
-        if let Err(e) = tmux::create_branch_session(&project_name, &wt.branch, &dir, windows) {
-            eprintln!("Warning: failed to create session for branch '{}': {e}", wt.branch);
-            continue;
-        }
-        sessions_created.push(wt.branch.clone());
-    }
-
-    // Update state
-    update_project_state(&mut app, &project_name, root_dir, &sessions_created);
-    if let Err(e) = app.persist() {
-        return SocketResponse::error(format!("Failed to persist state: {e}"));
-    }
-
-    // Extract what we need for bot notification, then drop the lock
+    // Drop the lock before async I/O
     let config = app.config.clone();
-    let chat_id = project_config.chat_id;
     drop(app);
 
-    // Notify bot if this project has a chat_id configured
-    if let Some(chat_id) = chat_id {
-        state::notify_bot(&config, "project:create", &serde_json::json!({
-            "projectName": project_name,
-            "chatId": chat_id,
-        })).await;
-        state::notify_bot(&config, "project:sync", &serde_json::json!({
-            "projectName": project_name,
-        })).await;
-    }
+    // Notify bot (best-effort). Bot is the source of truth for chatId.
+    let deep_link = notify_bot_project_create(&config, &project_name).await;
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,
-        "status": "started",
-        "sessions": sessions_created,
+        "status": status,
+        "sessions": sessions,
         "attach": format!("tmux -L opera-{project_name} attach"),
+        "deepLink": deep_link,
     }))
+}
+
+/// Send project:create to bot, capture deep link if project is pending.
+/// Also sends project:sync if the project is already active.
+/// Returns the deep link URL if the project needs group linking, or None.
+async fn notify_bot_project_create(
+    config: &crate::config::OperaConfig,
+    project_name: &str,
+) -> Option<String> {
+    if config.telegram.is_none() {
+        return None;
+    }
+
+    let resp = state::send_to_bot(config, "project:create", &serde_json::json!({
+        "projectName": project_name,
+    })).await;
+
+    match resp {
+        Ok(resp) if resp.ok => {
+            if let Some(data) = &resp.data {
+                let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                if status == "active" {
+                    // Project is already linked — sync it
+                    state::notify_bot(config, "project:sync", &serde_json::json!({
+                        "projectName": project_name,
+                    })).await;
+                    return None;
+                }
+                // Project is pending — return deep link
+                return data.get("deepLink").and_then(|v| v.as_str()).map(|s| s.to_string());
+            }
+            None
+        }
+        Ok(resp) => {
+            eprintln!("Bot returned error for project:create: {}", resp.error.unwrap_or_default());
+            None
+        }
+        Err(e) => {
+            eprintln!("Failed to notify bot (project:create): {e:#}");
+            None
+        }
+    }
 }
 
 fn update_project_state(

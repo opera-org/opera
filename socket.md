@@ -2,6 +2,8 @@
 
 The Telegram bot server exposes a unix socket for the opera CLI/server to communicate with it. This is the primary integration point — the opera server sends commands, the bot executes them and responds.
 
+The **bot is the source of truth for `chatId`** — the opera server never stores or passes Telegram chat IDs. The bot manages project-to-group linking via deep links and auto-detection.
+
 ## Connection
 
 - **Transport:** Unix domain socket (not TCP)
@@ -14,46 +16,10 @@ The Telegram bot server exposes a unix socket for the opera CLI/server to commun
 
 The opera server connects to the socket using Node's `net.connect()` (or equivalent in any language), writes a JSON command + `\n`, and reads the response until `\n`.
 
-### Client implementation pattern (Node.js/Bun)
-
-```ts
-import { connect } from "node:net";
-
-function sendCommand(socketPath: string, command: object): Promise<object> {
-  return new Promise((resolve, reject) => {
-    const conn = connect(socketPath);
-    let buffer = "";
-
-    conn.on("connect", () => {
-      conn.write(JSON.stringify(command) + "\n");
-    });
-
-    conn.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const idx = buffer.indexOf("\n");
-      if (idx !== -1) {
-        const response = JSON.parse(buffer.slice(0, idx));
-        conn.end();
-        resolve(response);
-      }
-    });
-
-    conn.on("error", reject);
-  });
-}
-
-// Usage:
-const result = await sendCommand("~/.local/share/opera/bot.sock", {
-  command: "project:create",
-  payload: { projectName: "my-app", chatId: -1002345678901 },
-});
-// result: { ok: true, data: { projectId: "uuid", projectName: "my-app" } }
-```
-
 ### Testing with CLI tools
 
 ```bash
-echo '{"command":"project:create","payload":{"projectName":"test","chatId":-100123}}' \
+echo '{"command":"project:create","payload":{"projectName":"test"}}' \
   | nc -U ~/.local/share/opera/bot.sock
 ```
 
@@ -63,9 +29,19 @@ Every command is a JSON object with `command` (string) and `payload` (object).
 
 ### `project:create`
 
-Creates a new project linked to a Telegram supergroup. Call this after the opera server has created the group via GramJS and added the bot to it.
+Creates or retrieves a project. The bot is the source of truth for group linking.
 
-**Request:**
+**Request (without chatId — manual deep link flow):**
+```json
+{
+  "command": "project:create",
+  "payload": {
+    "projectName": "my-app"
+  }
+}
+```
+
+**Request (with chatId — future automated flow):**
 ```json
 {
   "command": "project:create",
@@ -79,33 +55,44 @@ Creates a new project linked to a Telegram supergroup. Call this after the opera
 | Field | Type | Description |
 |-------|------|-------------|
 | `projectName` | string | Unique project name (used as identifier) |
-| `chatId` | number | Telegram chat ID of the supergroup. Negative number, typically starts with `-100`. Get this from the GramJS response when creating the group. |
+| `chatId` | number? | Optional. If provided, creates an active project linked to this group directly. If omitted, creates a pending project and returns a deep link. |
 
-**Success response:**
+**Response (pending — needs group linking):**
 ```json
 {
   "ok": true,
   "data": {
-    "projectId": "e41e58e6-1901-4ae1-befb-0d95817fa10d",
-    "projectName": "my-app"
+    "projectId": "e41e58e6-...",
+    "projectName": "my-app",
+    "status": "pending_group",
+    "deepLink": "https://t.me/mybot?startgroup=my-app&admin=can_manage_topics+can_pin_messages+can_delete_messages"
   }
 }
 ```
 
-**Error responses:**
+**Response (active — already linked):**
 ```json
-{"ok": false, "error": "Project \"my-app\" already exists with a different chatId"}
+{
+  "ok": true,
+  "data": {
+    "projectId": "e41e58e6-...",
+    "projectName": "my-app",
+    "status": "active"
+  }
+}
 ```
 
-**Idempotent:** If the project already exists with the same `chatId`, returns success with the existing project data. Only errors if the `chatId` conflicts.
+**Idempotent:** If project exists and is active, returns success with `status: "active"`. If pending, returns the deep link again. Only errors if a chatId conflicts with an existing project.
 
-**What the bot does:** Creates a ProjectState with status `active`, persists it to `./telegram-bot/data/projects.json`. The group is now linked — users can run `/task <name> <prompt>` in the group to create tasks (forum topics).
+**What the bot does:**
+- Without chatId: Creates a project with status `pending_group`. Returns a deep link URL that the user clicks to create/select a TG group. When the user clicks the link, Telegram sends `/start@bot <projectName>` in the group — the bot links the project automatically.
+- With chatId: Creates an active project immediately.
 
 ---
 
 ### `project:sync`
 
-Syncs active tasks to the Telegram group as forum topics. Useful after reconnecting or if tasks were created while the group wasn't set up.
+Syncs active tasks to the Telegram group as forum topics. Only works if the project is active (has a linked group).
 
 **Request:**
 ```json
@@ -151,7 +138,7 @@ Marks a project as removed.
 {
   "ok": true,
   "data": {
-    "projectId": "e41e58e6-1901-4ae1-befb-0d95817fa10d"
+    "projectId": "e41e58e6-..."
   }
 }
 ```
@@ -167,7 +154,7 @@ Marks a project as removed.
 
 ### `branch:created`
 
-Notifies the bot that a new branch (git worktree + tmux session) was created. The bot sends a notification message to the project's Telegram group.
+Notifies the bot that a new branch (git worktree + tmux session) was created. The bot looks up the project's chatId and sends a notification to the TG group.
 
 **Request:**
 ```json
@@ -175,30 +162,33 @@ Notifies the bot that a new branch (git worktree + tmux session) was created. Th
   "command": "branch:created",
   "payload": {
     "projectName": "my-app",
-    "branchName": "auth-refactor",
-    "chatId": -1002345678901
+    "branchName": "auth-refactor"
   }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `projectName` | string | Project name |
+| `projectName` | string | Project name (bot looks up chatId) |
 | `branchName` | string | Branch that was created |
-| `chatId` | number | Telegram chat ID of the project's supergroup |
 
 **Success response:**
 ```json
 {"ok": true}
 ```
 
-**What the bot does:** Sends a message to the project's Telegram group (General topic) announcing the new branch.
+**Error response (project not linked):**
+```json
+{"ok": false, "error": "Project \"my-app\" not found or has no linked group"}
+```
+
+**What the bot does:** Looks up the project by name, finds its chatId, sends a message to the group announcing the new branch.
 
 ---
 
 ### `branch:removed`
 
-Notifies the bot that a branch was removed. The bot sends a notification message to the project's Telegram group.
+Notifies the bot that a branch was removed. Same pattern as `branch:created`.
 
 **Request:**
 ```json
@@ -206,24 +196,22 @@ Notifies the bot that a branch was removed. The bot sends a notification message
   "command": "branch:removed",
   "payload": {
     "projectName": "my-app",
-    "branchName": "auth-refactor",
-    "chatId": -1002345678901
+    "branchName": "auth-refactor"
   }
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `projectName` | string | Project name |
+| `projectName` | string | Project name (bot looks up chatId) |
 | `branchName` | string | Branch that was removed |
-| `chatId` | number | Telegram chat ID of the project's supergroup |
 
 **Success response:**
 ```json
 {"ok": true}
 ```
 
-**What the bot does:** Sends a message to the project's Telegram group (General topic) announcing the branch removal.
+**What the bot does:** Looks up the project by name, finds its chatId, sends a message to the group announcing the branch removal.
 
 ## Response format
 
@@ -245,23 +233,40 @@ The bot handles these error cases:
 - **Invalid JSON** — responds with `{"ok": false, "error": "Invalid JSON"}`
 - **Missing command/payload** — responds with `{"ok": false, "error": "Missing command or payload"}`
 - **Unknown command** — responds with `{"ok": false, "error": "Unknown command: foo:bar"}`
-- **Business logic errors** — duplicate project names, not found, no linked group, etc.
+- **Business logic errors** — project not found, no linked group, chatId conflicts, etc.
 - **Unexpected exceptions** — caught and returned as `{"ok": false, "error": "<exception message>"}`
 
 ## Expected integration flow
 
-1. User adds project to `opera.json` with a `chatId` (Telegram supergroup linked to the project)
-2. User runs `opera <project> start` — opera server starts tmux sessions
-3. Opera server sends `project:create` + `project:sync` to the bot socket (idempotent — safe to call on every start)
-4. Bot links the project — users can now use `/task` in the group
-5. User runs `opera <project> branch <name>` — opera server creates worktree + tmux session
-6. Opera server sends `branch:created` to the bot — bot posts notification in the TG group
-7. User runs `opera <project> <branch> remove` — opera server cleans up
-8. Opera server sends `branch:removed` to the bot — bot posts notification in the TG group
+### Manual group setup (current)
+
+1. User runs `opera <project> start` — opera server starts tmux sessions
+2. Opera server sends `project:create { projectName }` to the bot (no chatId)
+3. Bot creates pending project, returns deep link
+4. CLI prints the deep link for the user
+5. User clicks deep link → selects/creates a TG group → Telegram adds the bot
+6. Bot receives `/start@bot <projectName>` → links the project to that group
+7. Project is now active — users can use `/task` in the group
+8. On subsequent `opera start`, `project:create` returns `status: "active"` (idempotent)
+
+### Automated group setup (future)
+
+1. User runs `opera init` with Telegram authorization
+2. Opera server creates the TG supergroup via tdlib, enables forum topics, adds the bot
+3. Opera server sends `project:create { projectName, chatId }` — bot creates active project directly
+4. No deep link needed
+
+### Branch lifecycle
+
+1. `opera <project> branch <name>` → opera server creates worktree + tmux
+2. Opera server sends `branch:created { projectName, branchName }` → bot posts notification
+3. `opera <project> <branch> remove` → opera server cleans up
+4. Opera server sends `branch:removed { projectName, branchName }` → bot posts notification
 
 ## Important notes
 
-- The socket only exists while the bot is running. If the bot isn't running, `connect()` will fail with ENOENT. The opera server should handle this gracefully (retry or inform the user).
-- The bot also detects being added to groups via Telegram's `my_chat_member` update. If there are pending projects (created via socket without a chatId, or with a chatId that doesn't match), the bot will try to auto-link. But the primary flow is `project:create` with a known chatId.
-- The supergroup **must have forum topics enabled** for `/task` to work (it creates forum topics). The opera server should enable this when creating the group.
+- The socket only exists while the bot is running. If the bot isn't running, `connect()` will fail with ENOENT. The opera server handles this gracefully (logs and continues).
+- The bot detects being added to groups via Telegram's `my_chat_member` update as a **fallback**. The primary linking mechanism is the `/start@bot <projectName>` deep link handler.
+- The supergroup **must have forum topics enabled** for `/task` to work. The deep link requests `can_manage_topics` admin permission.
 - One socket connection can send multiple commands (separated by newlines). The bot processes them sequentially per connection.
+- The opera server uses `send_to_bot` (synchronous) for `project:create` to capture the deep link. For all other commands (`project:sync`, `branch:created`, `branch:removed`), it uses `notify_bot` (fire-and-forget, logs errors).

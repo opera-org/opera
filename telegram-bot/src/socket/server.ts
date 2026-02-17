@@ -12,6 +12,7 @@ export class SocketServer {
 		private socketPath: string,
 		private projectManager: ProjectManager,
 		private api: Api,
+		private botUsername: string,
 	) {}
 
 	start(): void {
@@ -113,34 +114,89 @@ export class SocketServer {
 
 	private async handleProjectCreate(payload: {
 		projectName: string;
-		chatId: number;
+		chatId?: number;
 	}): Promise<SocketResponse> {
 		const existing = this.projectManager.getProjectByName(payload.projectName);
+
 		if (existing) {
-			// Idempotent: if same chatId, return success with existing data
-			if (existing.chatId === payload.chatId) {
+			// Already active with a linked group — return success
+			if (existing.status === "active" && existing.chatId) {
 				return {
 					ok: true,
 					data: {
 						projectId: existing.id,
 						projectName: existing.projectName,
+						status: "active",
 					},
 				};
 			}
+
+			// Still pending — return the deep link again
+			if (existing.status === "pending_group") {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+						status: "pending_group",
+						deepLink: this.buildDeepLink(existing.projectName),
+					},
+				};
+			}
+
+			// chatId provided and matches existing
+			if (payload.chatId && existing.chatId === payload.chatId) {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+						status: existing.status,
+					},
+				};
+			}
+
+			// chatId provided but conflicts
+			if (
+				payload.chatId &&
+				existing.chatId &&
+				existing.chatId !== payload.chatId
+			) {
+				return {
+					ok: false,
+					error: `Project "${payload.projectName}" already exists with a different chatId`,
+				};
+			}
+		}
+
+		// With chatId: create active project directly (future automated path)
+		if (payload.chatId) {
+			const project = await this.projectManager.createProject({
+				projectName: payload.projectName,
+				chatId: payload.chatId,
+			});
 			return {
-				ok: false,
-				error: `Project "${payload.projectName}" already exists with a different chatId`,
+				ok: true,
+				data: {
+					projectId: project.id,
+					projectName: project.projectName,
+					status: "active",
+				},
 			};
 		}
 
-		const project = await this.projectManager.createProject({
+		// Without chatId: create pending project + return deep link
+		const project = await this.projectManager.createPendingProject({
 			projectName: payload.projectName,
-			chatId: payload.chatId,
 		});
-
 		return {
 			ok: true,
-			data: { projectId: project.id, projectName: project.projectName },
+			data: {
+				projectId: project.id,
+				projectName: project.projectName,
+				status: "pending_group",
+				deepLink: this.buildDeepLink(payload.projectName),
+			},
 		};
 	}
 
@@ -189,11 +245,18 @@ export class SocketServer {
 	private async handleBranchCreated(payload: {
 		projectName: string;
 		branchName: string;
-		chatId: number;
 	}): Promise<SocketResponse> {
+		const project = this.projectManager.getProjectByName(payload.projectName);
+		if (!project?.chatId) {
+			return {
+				ok: false,
+				error: `Project "${payload.projectName}" not found or has no linked group`,
+			};
+		}
+
 		try {
 			await this.api.sendMessage(
-				payload.chatId,
+				project.chatId,
 				`Branch <code>${payload.branchName}</code> created in project <b>${payload.projectName}</b>`,
 				{ parse_mode: "HTML" },
 			);
@@ -207,11 +270,18 @@ export class SocketServer {
 	private async handleBranchRemoved(payload: {
 		projectName: string;
 		branchName: string;
-		chatId: number;
 	}): Promise<SocketResponse> {
+		const project = this.projectManager.getProjectByName(payload.projectName);
+		if (!project?.chatId) {
+			return {
+				ok: false,
+				error: `Project "${payload.projectName}" not found or has no linked group`,
+			};
+		}
+
 		try {
 			await this.api.sendMessage(
-				payload.chatId,
+				project.chatId,
 				`Branch <code>${payload.branchName}</code> removed from project <b>${payload.projectName}</b>`,
 				{ parse_mode: "HTML" },
 			);
@@ -220,6 +290,10 @@ export class SocketServer {
 			const message = err instanceof Error ? err.message : String(err);
 			return { ok: false, error: message };
 		}
+	}
+
+	private buildDeepLink(projectName: string): string {
+		return `https://t.me/${this.botUsername}?startgroup=${encodeURIComponent(projectName)}&admin=can_manage_topics+can_pin_messages+can_delete_messages`;
 	}
 
 	private send(conn: Socket, response: SocketResponse): void {

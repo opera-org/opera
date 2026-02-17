@@ -4,7 +4,7 @@ export interface ProjectCreateCommand {
 	command: "project:create";
 	payload: {
 		projectName: string;
-		chatId: number;
+		chatId?: number;
 	};
 }
 
@@ -27,7 +27,6 @@ export interface BranchCreatedCommand {
 	payload: {
 		projectName: string;
 		branchName: string;
-		chatId: number;
 	};
 }
 
@@ -36,7 +35,6 @@ export interface BranchRemovedCommand {
 	payload: {
 		projectName: string;
 		branchName: string;
-		chatId: number;
 	};
 }
 

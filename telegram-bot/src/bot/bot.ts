@@ -35,7 +35,7 @@ export function createBot(
 	}
 
 	// Commands
-	registerHelpCommand(bot);
+	registerHelpCommand(bot, projectManager);
 	registerTaskCommand(bot, taskManager, projectManager);
 	registerStatusCommand(bot, taskManager);
 	registerCommitCommand(bot, taskManager);

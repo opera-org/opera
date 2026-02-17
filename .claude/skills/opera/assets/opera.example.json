@@ -1,26 +1,23 @@
 {
   "projects": {
     "my-saas-app": {
-      "rootDir": "~/.dev/my-saas-app",
+      "root": "~/.dev/my-saas-app",
       "windows": ["editor", "dev-server", "tests"],
-      "envCopyPatterns": [".env", ".env.local"],
-      "defaultBranch": "main",
-      "chatId": -1002345678901
+      "envFiles": [".env", ".env.local"],
+      "defaultBranch": "main"
     },
     "side-project": {
-      "rootDir": "~/.dev/side-project",
+      "root": "~/.dev/side-project",
       "windows": ["editor"],
-      "envCopyPatterns": [".env"],
+      "envFiles": [".env"],
       "defaultBranch": "main"
     }
   },
   "telegram": {
     "botToken": "123456789:ABCdefGHIjklMNOpqrsTUVwxyz",
-    "allowedUsers": [12345678],
-    "apiId": 12345,
-    "apiHash": "abc123def456ghi789"
+    "chatId": -1002345678901,
+    "botSocket": "~/.local/share/opera/bot.sock"
   },
-  "anthropicApiKey": "sk-ant-api03-...",
   "socketDir": "~/.local/share/opera",
   "logLevel": "info"
 }

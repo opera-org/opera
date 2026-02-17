@@ -1,6 +1,8 @@
 import type { Bot } from "grammy";
 import type { TaskManager } from "../../tasks/task-manager.ts";
 
+const BUSY_STATES = new Set(["planning", "approved", "executing"]);
+
 export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
 	bot.on("message:text", async (ctx, next) => {
 		const threadId = ctx.message.message_thread_id;
@@ -20,12 +22,16 @@ export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
 			return;
 		}
 
-		// If awaiting changes, capture the message as feedback
-		if (task.status === "awaiting_changes") {
-			await taskManager.sendFeedback(task.id, text);
+		// Pipeline is actively working — skip
+		if (BUSY_STATES.has(task.status)) {
+			await ctx.reply(
+				"Pipeline is working. Your message will not be processed right now.",
+				{ message_thread_id: threadId },
+			);
 			return;
 		}
 
-		return next();
+		// All other states (plan_ready, awaiting_changes, executed, committed, pushed, cancelled, failed) → replan
+		await taskManager.replan(task.id, text);
 	});
 }

@@ -295,7 +295,6 @@ opera-org/main/
 │   │   ├── tasks/
 │   │   └── pipeline/
 │   └── package.json
-├── socket.md                   # Existing protocol docs
 └── README.md
 ```
 
@@ -315,3 +314,7 @@ Read these files when you need deeper detail on a specific subsystem:
 | [references/telegram-integration.md](references/telegram-integration.md) | Bot integration, new socket commands |
 | [references/afk-atk-mode.md](references/afk-atk-mode.md) | AFK/ATK state machine, flows |
 | [references/existing-codebase.md](references/existing-codebase.md) | Current TS/Bun code patterns, conventions |
+| [references/socket-protocol.md](references/socket-protocol.md) | Bot socket NDJSON protocol, all commands |
+| [references/test-script.md](references/test-script.md) | Manual test script for TG bot features |
+| [references/manual-test-opera.md](references/manual-test-opera.md) | Manual test script for Opera CLI branch commands |
+| [TODO.md](TODO.md) | Future work items — do NOT start without user confirmation |

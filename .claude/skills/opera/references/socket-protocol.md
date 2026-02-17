@@ -276,6 +276,16 @@ Not yet implemented. The `/task` command in TG will send a command to the opera 
 
 When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the bot starts the planning pipeline. Currently uses the stub pipeline. When the real pipeline is implemented (Claude Code CLI in tmux), the same flow applies — the branch/worktree already exists, so it skips creation and goes straight to planning.
 
+### Iterative re-planning
+
+Task topics behave like a continuous conversation. Users can type a freeform message at any point in the task lifecycle to start a new planning cycle:
+
+- **Created** — message becomes the initial prompt, planning starts
+- **Planning / Approved / Executing** — bot replies "Pipeline is working" (message ignored)
+- **Plan ready / Awaiting changes / Executed / Committed / Pushed / Cancelled / Failed** — message is treated as feedback, triggers a new planning cycle via `replan()`
+
+For terminal states (`pushed`, `cancelled`, `failed`), this effectively reopens the task. The original prompt is preserved — the new message is additional feedback passed alongside it.
+
 ## Important notes
 
 - The socket only exists while the bot is running. If the bot isn't running, `connect()` will fail with ENOENT. The opera server handles this gracefully (logs and continues).

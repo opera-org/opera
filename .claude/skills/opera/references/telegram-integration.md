@@ -259,6 +259,15 @@ CLI-created branches enter the planning phase from Telegram. When a branch topic
 
 Currently this uses the stub pipeline. When the real pipeline is implemented, the same flow applies — the only difference is that the branch/worktree already exists (CLI created it), so the pipeline skips branch creation and goes straight to Claude Code planning in the existing worktree.
 
+### Iterative re-planning
+Task topics behave like a continuous conversation. Users can type a freeform message at any point in the task lifecycle to trigger a new planning cycle:
+
+- **Created** — message becomes the initial prompt, planning starts
+- **Planning / Approved / Executing** — bot replies "Pipeline is working" (message ignored)
+- **Plan ready / Awaiting changes / Executed / Committed / Pushed / Cancelled / Failed** — message is treated as feedback, triggers `replan()` which sets status to `planning` and calls `onTaskChangesRequested(task, feedback)`
+
+For terminal states (`pushed`, `cancelled`, `failed`), this reopens the task. The original `task.prompt` is preserved — the new message is additional feedback.
+
 ## What Stays the Same
 
 - Bot's own `.env` config

@@ -60,6 +60,14 @@ export class TaskManager {
 		await this.pipeline.onTaskChangesRequested(task, feedback);
 	}
 
+	async replan(taskId: string, feedback: string): Promise<void> {
+		const task = this.store.get(taskId);
+		if (!task) return;
+		task.status = "planning";
+		this.store.set(task);
+		await this.pipeline.onTaskChangesRequested(task, feedback);
+	}
+
 	async commit(taskId: string): Promise<void> {
 		const task = this.store.get(taskId);
 		if (!task || task.status !== "executed") return;

@@ -4,7 +4,7 @@ export interface ProjectCreateCommand {
 	command: "project:create";
 	payload: {
 		projectName: string;
-		chatId: number;
+		chatId?: number;
 	};
 }
 
@@ -22,10 +22,28 @@ export interface ProjectRemoveCommand {
 	};
 }
 
+export interface BranchCreatedCommand {
+	command: "branch:created";
+	payload: {
+		projectName: string;
+		branchName: string;
+	};
+}
+
+export interface BranchRemovedCommand {
+	command: "branch:removed";
+	payload: {
+		projectName: string;
+		branchName: string;
+	};
+}
+
 export type SocketCommand =
 	| ProjectCreateCommand
 	| ProjectSyncCommand
-	| ProjectRemoveCommand;
+	| ProjectRemoveCommand
+	| BranchCreatedCommand
+	| BranchRemovedCommand;
 
 // ── Responses (bot → opera server) ──
 

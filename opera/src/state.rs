@@ -144,6 +144,25 @@ pub fn build_app_state(config: OperaConfig) -> Result<Arc<Mutex<AppState>>> {
     Ok(Arc::new(Mutex::new(app)))
 }
 
-pub async fn send_to_bot(_config: &OperaConfig, _event: &str, _payload: &serde_json::Value) -> Result<()> {
-    todo!("Connect to bot Unix socket and send event")
+pub async fn send_to_bot(config: &OperaConfig, command: &str, payload: &serde_json::Value) -> Result<crate::socket::SocketResponse> {
+    let tg = config.telegram.as_ref().context("No telegram config — cannot send to bot")?;
+    let socket_path = std::path::Path::new(&tg.bot_socket);
+    let request = crate::socket::SocketRequest {
+        command: command.to_string(),
+        payload: payload.clone(),
+    };
+    crate::socket::send_command(socket_path, &request).await
+}
+
+pub async fn notify_bot(config: &OperaConfig, command: &str, payload: &serde_json::Value) {
+    match send_to_bot(config, command, payload).await {
+        Ok(resp) => {
+            if !resp.ok {
+                eprintln!("Bot returned error for {command}: {}", resp.error.unwrap_or_default());
+            }
+        }
+        Err(e) => {
+            eprintln!("Failed to notify bot ({command}): {e:#}");
+        }
+    }
 }

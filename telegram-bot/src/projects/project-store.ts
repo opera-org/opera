@@ -17,14 +17,24 @@ export class ProjectStore {
 
 	getByName(projectName: string): ProjectState | undefined {
 		for (const project of this.projects.values()) {
-			if (project.projectName === projectName) return project;
+			if (project.projectName === projectName && project.status !== "removed")
+				return project;
+		}
+		return undefined;
+	}
+
+	getRemovedByName(projectName: string): ProjectState | undefined {
+		for (const project of this.projects.values()) {
+			if (project.projectName === projectName && project.status === "removed")
+				return project;
 		}
 		return undefined;
 	}
 
 	getByChatId(chatId: number): ProjectState | undefined {
 		for (const project of this.projects.values()) {
-			if (project.chatId === chatId) return project;
+			if (project.chatId === chatId && project.status !== "removed")
+				return project;
 		}
 		return undefined;
 	}

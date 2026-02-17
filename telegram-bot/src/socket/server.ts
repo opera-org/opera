@@ -1,7 +1,9 @@
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
+import { dirname } from "node:path";
 import type { Api } from "grammy";
 import type { ProjectManager } from "../projects/project-manager.ts";
+import type { TaskManager } from "../tasks/task-manager.ts";
 import type { SocketCommand, SocketResponse } from "./types.ts";
 
 export class SocketServer {
@@ -10,10 +12,16 @@ export class SocketServer {
 	constructor(
 		private socketPath: string,
 		private projectManager: ProjectManager,
+		private taskManager: TaskManager,
 		private api: Api,
+		private botUsername: string,
 	) {}
 
 	start(): void {
+		// Ensure parent directory exists
+		const parentDir = dirname(this.socketPath);
+		mkdirSync(parentDir, { recursive: true });
+
 		// Remove stale socket file from previous runs
 		if (existsSync(this.socketPath)) {
 			unlinkSync(this.socketPath);
@@ -40,21 +48,26 @@ export class SocketServer {
 
 	private handleConnection(conn: Socket): void {
 		let buffer = "";
+		let processing: Promise<void> = Promise.resolve();
 
 		conn.on("data", (chunk) => {
 			buffer += chunk.toString();
 
 			// Process complete lines (newline-delimited JSON)
+			const lines: string[] = [];
 			let newlineIdx = buffer.indexOf("\n");
 			while (newlineIdx !== -1) {
 				const line = buffer.slice(0, newlineIdx).trim();
 				buffer = buffer.slice(newlineIdx + 1);
-
 				if (line.length > 0) {
-					this.processMessage(line, conn);
+					lines.push(line);
 				}
-
 				newlineIdx = buffer.indexOf("\n");
+			}
+
+			// Chain messages sequentially to prevent interleaved responses
+			for (const line of lines) {
+				processing = processing.then(() => this.processMessage(line, conn));
 			}
 		});
 
@@ -94,6 +107,10 @@ export class SocketServer {
 				return this.handleProjectSync(msg.payload);
 			case "project:remove":
 				return this.handleProjectRemove(msg.payload);
+			case "branch:created":
+				return this.handleBranchCreated(msg.payload);
+			case "branch:removed":
+				return this.handleBranchRemoved(msg.payload);
 			default:
 				return {
 					ok: false,
@@ -104,24 +121,116 @@ export class SocketServer {
 
 	private async handleProjectCreate(payload: {
 		projectName: string;
-		chatId: number;
+		chatId?: number;
 	}): Promise<SocketResponse> {
 		const existing = this.projectManager.getProjectByName(payload.projectName);
+
 		if (existing) {
+			// Already active with a linked group — return success
+			if (existing.status === "active" && existing.chatId) {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+						status: "active",
+					},
+				};
+			}
+
+			// Still pending — return the deep link again
+			if (existing.status === "pending_group") {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+						status: "pending_group",
+						deepLink: this.buildDeepLink(existing.projectName),
+					},
+				};
+			}
+
+			// chatId provided and matches existing
+			if (payload.chatId && existing.chatId === payload.chatId) {
+				return {
+					ok: true,
+					data: {
+						projectId: existing.id,
+						projectName: existing.projectName,
+						status: existing.status,
+					},
+				};
+			}
+
+			// chatId provided but conflicts
+			if (
+				payload.chatId &&
+				existing.chatId &&
+				existing.chatId !== payload.chatId
+			) {
+				return {
+					ok: false,
+					error: `Project "${payload.projectName}" already exists with a different chatId`,
+				};
+			}
+		}
+
+		// Check for a previously removed project with the same name — reuse it
+		const removed = this.projectManager.getRemovedProjectByName(
+			payload.projectName,
+		);
+		if (removed) {
+			if (payload.chatId) {
+				removed.status = "active";
+				removed.chatId = payload.chatId;
+			} else {
+				removed.status = "pending_group";
+				removed.chatId = undefined;
+			}
+			removed.updatedAt = Date.now();
+			this.projectManager.updateProject(removed);
 			return {
-				ok: false,
-				error: `Project "${payload.projectName}" already exists`,
+				ok: true,
+				data: {
+					projectId: removed.id,
+					projectName: removed.projectName,
+					status: removed.status,
+					...(removed.status === "pending_group"
+						? { deepLink: this.buildDeepLink(removed.projectName) }
+						: {}),
+				},
 			};
 		}
 
-		const project = await this.projectManager.createProject({
-			projectName: payload.projectName,
-			chatId: payload.chatId,
-		});
+		// With chatId: create active project directly (future automated path)
+		if (payload.chatId) {
+			const project = await this.projectManager.createProject({
+				projectName: payload.projectName,
+				chatId: payload.chatId,
+			});
+			return {
+				ok: true,
+				data: {
+					projectId: project.id,
+					projectName: project.projectName,
+					status: "active",
+				},
+			};
+		}
 
+		// Without chatId: create pending project + return deep link
+		const project = await this.projectManager.createPendingProject({
+			projectName: payload.projectName,
+		});
 		return {
 			ok: true,
-			data: { projectId: project.id, projectName: project.projectName },
+			data: {
+				projectId: project.id,
+				projectName: project.projectName,
+				status: "pending_group",
+				deepLink: this.buildDeepLink(payload.projectName),
+			},
 		};
 	}
 
@@ -165,6 +274,126 @@ export class SocketServer {
 			ok: true,
 			data: { projectId: project.id },
 		};
+	}
+
+	private async handleBranchCreated(payload: {
+		projectName: string;
+		branchName: string;
+	}): Promise<SocketResponse> {
+		const project = this.projectManager.getProjectByName(payload.projectName);
+		if (!project) {
+			return {
+				ok: false,
+				error: `Project "${payload.projectName}" not found`,
+			};
+		}
+
+		// Project linked — create forum topic + task immediately
+		if (project.chatId) {
+			// Skip if a task with this name already exists
+			const existing = this.taskManager.getActiveTaskByNameAndProject(
+				payload.branchName,
+				project.id,
+			);
+			if (existing) {
+				return { ok: true };
+			}
+
+			try {
+				const topic = await this.api.createForumTopic(
+					project.chatId,
+					payload.branchName,
+				);
+				await this.taskManager.createTask({
+					taskName: payload.branchName,
+					prompt: "Branch created via CLI",
+					chatId: project.chatId,
+					topicId: topic.message_thread_id,
+					projectId: project.id,
+				});
+				await this.api.sendMessage(
+					project.chatId,
+					`Branch <b>${payload.branchName}</b> synced. Send a message here to start planning.`,
+					{
+						message_thread_id: topic.message_thread_id,
+						parse_mode: "HTML",
+					},
+				);
+				return { ok: true };
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				return { ok: false, error: message };
+			}
+		}
+
+		// Project not linked — store branch for later sync
+		const branches = project.pendingBranches ?? [];
+		if (!branches.includes(payload.branchName)) {
+			branches.push(payload.branchName);
+			project.pendingBranches = branches;
+			this.projectManager.updateProject(project);
+		}
+		return { ok: true };
+	}
+
+	private async handleBranchRemoved(payload: {
+		projectName: string;
+		branchName: string;
+	}): Promise<SocketResponse> {
+		const project = this.projectManager.getProjectByName(payload.projectName);
+		if (!project) {
+			return {
+				ok: false,
+				error: `Project "${payload.projectName}" not found`,
+			};
+		}
+
+		// Project linked — cancel task + close forum topic
+		if (project.chatId) {
+			const task = this.taskManager.getActiveTaskByNameAndProject(
+				payload.branchName,
+				project.id,
+			);
+
+			if (task) {
+				await this.taskManager.cancel(task.id);
+
+				if (task.topicId) {
+					try {
+						await this.api.deleteForumTopic(project.chatId, task.topicId);
+					} catch {
+						// Topic may already be deleted — ignore
+					}
+				}
+			}
+
+			try {
+				await this.api.sendMessage(
+					project.chatId,
+					`Branch <code>${payload.branchName}</code> removed from project <b>${payload.projectName}</b>`,
+					{ parse_mode: "HTML" },
+				);
+			} catch {
+				// Best-effort notification
+			}
+
+			return { ok: true };
+		}
+
+		// Project not linked — remove from pendingBranches
+		const branches = project.pendingBranches ?? [];
+		const idx = branches.indexOf(payload.branchName);
+		if (idx !== -1) {
+			branches.splice(idx, 1);
+			project.pendingBranches = branches.length > 0 ? branches : undefined;
+			this.projectManager.updateProject(project);
+		}
+
+		return { ok: true };
+	}
+
+	private buildDeepLink(projectName: string): string {
+		return `https://t.me/${this.botUsername}?startgroup=${encodeURIComponent(projectName)}&admin=can_manage_topics+can_pin_messages+can_delete_messages`;
 	}
 
 	private send(conn: Socket, response: SocketResponse): void {

@@ -15,7 +15,7 @@ Bot Server (bun run src/index.ts)
 │   ├── Listeners: chat-member (auto-link on bot join)
 │   └── Callback queries: approve/reject/stage/commit/push keyboards
 ├── Socket Server (Unix socket, NDJSON)
-│   └── Commands: project:create, project:sync, project:remove
+│   └── Commands: project:create, project:sync, project:remove, branch:created, branch:removed
 ├── Managers
 │   ├── TaskManager (state machine: created → planning → ... → pushed/cancelled)
 │   └── ProjectManager (pending_group → active → removed)
@@ -24,14 +24,20 @@ Bot Server (bun run src/index.ts)
     └── ProjectStore → ./data/projects.json
 ```
 
-## Gradual Integration Strategy
+## Integration Strategy
 
-The bot stays as-is. Opera Server connects to the bot's existing socket as a **client**:
+The bot is the **source of truth for chatId** — the opera server never stores or passes Telegram chat IDs (except via the future automated path). The opera server connects to the bot's Unix socket as a client.
 
-### Phase 1: Basic Connection
+### Group Linking — Two Paths
+
+**Path A (automated, future):** During `opera init`, user authorizes Telegram. Opera server creates groups via tdlib, enables forum topics, adds the bot, and sends `project:create { projectName, chatId }` — project becomes active immediately.
+
+**Path B (manual, current):** `opera afk` sends `project:create { projectName }` (no chatId) for each unlinked project. Bot creates pending projects and returns deep link URLs. CLI prints the links. User clicks → selects/creates a TG group → Telegram adds the bot → bot auto-links the project via `/start` deep link payload or `my_chat_member` fallback. Note: `opera start` is purely local (tmux + worktrees) and does not interact with the bot.
+
+### Phase 1: Basic Connection (done)
 - Opera Server reads bot socket path from config
-- Sends existing `project:create`, `project:sync`, `project:remove` commands
-- No changes to bot code
+- Sends `project:create`, `project:sync`, `project:remove`, `branch:created`, `branch:removed`
+- `project:create` captures deep link for manual flow; `project:sync` only fires if project is active
 
 ### Phase 2: New Socket Commands
 Add new commands to the bot's socket server:
@@ -84,18 +90,39 @@ The Opera server maintains a mapping layer when communicating with the bot:
 When Opera sends `branch:sync { branchName: "auth-refactor" }` to the bot, the bot treats
 this as syncing a task with `taskName: "auth-refactor"`.
 
-## Bot Socket Commands — Existing
+## Bot Socket Commands — Implemented
 
-These are already implemented in `telegram-bot/src/socket/server.ts`:
+These are implemented in `telegram-bot/src/socket/server.ts`:
 
 ### `project:create`
+
+**Without chatId (manual deep link flow — current):**
+```json
+{
+  "command": "project:create",
+  "payload": { "projectName": "my-app" }
+}
+```
+
+**With chatId (automated flow — future, via tdlib):**
 ```json
 {
   "command": "project:create",
   "payload": { "projectName": "my-app", "chatId": -1002345678901 }
 }
 ```
-Response: `{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app" } }`
+
+**Response (pending — needs group linking):**
+```json
+{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app", "status": "pending_group", "deepLink": "https://t.me/bot?startgroup=my-app&admin=..." } }
+```
+
+**Response (active — already linked):**
+```json
+{ "ok": true, "data": { "projectId": "uuid", "projectName": "my-app", "status": "active" } }
+```
+
+**Idempotent:** If project is active, returns success. If pending, returns deep link again. Only errors on chatId conflict.
 
 ### `project:sync`
 ```json
@@ -115,9 +142,31 @@ Syncs all active tasks as forum topics. Response: `{ "ok": true }`
 ```
 Response: `{ "ok": true, "data": { "projectId": "uuid" } }`
 
-## Bot Socket Commands — New
+### `branch:created`
+Notifies the bot that a branch was created. If the project is linked to a TG group, the bot creates a forum topic + task immediately. If not linked yet, the branch is stored in `pendingBranches` and synced when the project gets linked.
 
-These need to be added to the bot:
+```json
+{
+  "command": "branch:created",
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor" }
+}
+```
+Response: `{ "ok": true }`
+
+### `branch:removed`
+Notifies the bot that a branch was removed. If the project is linked, the bot cancels the task and deletes the forum topic. If not linked, removes the branch from `pendingBranches`.
+
+```json
+{
+  "command": "branch:removed",
+  "payload": { "projectName": "my-app", "branchName": "auth-refactor" }
+}
+```
+Response: `{ "ok": true }`
+
+## Bot Socket Commands — Planned
+
+These will be added in future phases:
 
 ### `branch:sync`
 Sync a branch's state to a TG forum topic. Creates the topic if it doesn't exist.
@@ -190,6 +239,25 @@ Supergroup: my-app (chatId: -1002345678901)
 ├── Topic: fix-payments — another branch
 └── Topic: ui-redesign — another branch
 ```
+
+## Branch ↔ Forum Topic Sync
+
+Branches and forum topics are kept in sync bidirectionally. A branch in the CLI maps to a forum topic (task) in Telegram. Actions on either side are reflected on the other.
+
+### CLI → TG (implemented)
+When branches are created/removed via the CLI (`opera <project> branch <name>`), the opera server notifies the bot via `branch:created` / `branch:removed` socket commands. The bot:
+- **Creates** a forum topic + task when a branch is created (if project is linked)
+- **Stores** branch names in `pendingBranches` if the project isn't linked yet — these are automatically synced as topics when the project gets linked
+- **Cancels** the task and deletes the forum topic when a branch is removed
+- **Removes** from `pendingBranches` if the project isn't linked
+
+### TG → CLI (future)
+Not yet implemented. When a user runs `/task <name> <prompt>` in TG, the bot will send a command to the opera server (via a reverse socket or HTTP endpoint) to create a branch + worktree + tmux session. When a user runs `/cancel` on a task topic, the bot will notify the opera server to remove the branch + worktree. This enables full bidirectional branch management — users can create and manage branches from either the CLI or Telegram.
+
+### Pipeline integration for CLI-created branches
+CLI-created branches enter the planning phase from Telegram. When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the topic-router picks it up (task status is `created`), sets the prompt, and calls `startPlanning()`. From there it follows the normal task lifecycle: `created → planning → plan_ready → approved → executing → ...`
+
+Currently this uses the stub pipeline. When the real pipeline is implemented, the same flow applies — the only difference is that the branch/worktree already exists (CLI created it), so the pipeline skips branch creation and goes straight to Claude Code planning in the existing worktree.
 
 ## What Stays the Same
 

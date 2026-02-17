@@ -1,4 +1,6 @@
 import type { Bot } from "grammy";
+import type { ProjectManager } from "../../projects/project-manager.ts";
+import { linkProject } from "../listeners/chat-member.ts";
 
 const DM_HELP_TEXT = `*Opera TG Handler* — Commands:
 
@@ -39,18 +41,43 @@ const GROUP_HELP_TEXT = `*Opera TG Handler* — Commands:
 /push — Push to remote (with confirmation)
 /cancel — Cancel and discard task`;
 
-export function registerHelpCommand(bot: Bot): void {
+export function registerHelpCommand(
+	bot: Bot,
+	projectManager: ProjectManager,
+): void {
 	bot.command("help", (ctx) => {
 		const text = ctx.chat?.type === "private" ? DM_HELP_TEXT : GROUP_HELP_TEXT;
 		return ctx.reply(text, { parse_mode: "Markdown" });
 	});
 
-	bot.command("start", (ctx) => {
+	bot.command("start", async (ctx) => {
 		if (ctx.chat?.type === "private") {
 			return ctx.reply(
 				"Welcome to Opera! Projects are managed via the opera CLI.\n\nSend /help for all commands.",
 			);
 		}
+
+		// Group context: check for deep link payload (project name)
+		const payload = ctx.match;
+		if (payload) {
+			const project = projectManager.getProjectByName(payload);
+			if (project && project.status === "pending_group") {
+				const chatId = ctx.chat.id;
+
+				// Check if this group is already linked to another project
+				const existingForChat = projectManager.getProjectByChatId(chatId);
+				if (existingForChat) {
+					return ctx.reply(
+						`This group is already linked to project *${existingForChat.projectName}*.`,
+						{ parse_mode: "Markdown" },
+					);
+				}
+
+				await linkProject(ctx.api, projectManager, project, chatId);
+				return;
+			}
+		}
+
 		return ctx.reply(
 			"Opera is active in this group. Use /task <name> <prompt> in the General topic to create a task.\n\nSend /help for all commands.",
 		);

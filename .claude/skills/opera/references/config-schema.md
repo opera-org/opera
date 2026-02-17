@@ -14,23 +14,22 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
   "projects": {
     "<project-name>": {
       // Absolute path to the project's main worktree (root directory)
-      "rootDir": "string (required)",
+      "root": "string (required)",
 
       // tmux windows to create in each branch session
       // Default: ["editor"]
       "windows": ["string"],
 
-      // Glob patterns for .env files to copy from main to new worktrees
+      // .env file paths to copy from main to new worktrees
       // Default: []
-      "envCopyPatterns": ["string"],
+      "envFiles": ["string"],
 
       // Default git branch name
       // Default: "main"
       "defaultBranch": "string",
 
-      // Telegram supergroup chat ID for this project (optional)
-      // Set after linking via TG bot
-      "telegramChatId": "number (optional)"
+      // Shell command to run after creating a new worktree (optional)
+      "setupCommand": "string (optional)"
     }
   },
 
@@ -39,12 +38,15 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
     // Bot token from @BotFather
     "botToken": "string (required if telegram block present)",
 
-    // Telegram user IDs allowed to interact with the bot
-    "allowedUsers": ["number"],
+    // Telegram chat ID for general notifications (e.g. desktop notifications)
+    "chatId": "number (required if telegram block present)",
 
-    // Telegram API credentials (for GramJS/tdlib features, optional)
-    "apiId": "number (optional)",
-    "apiHash": "string (optional)"
+    // Topic ID within the chat for threaded notifications (optional)
+    "topicId": "number (optional)",
+
+    // Path to the bot's Unix socket
+    // Default: "~/.local/share/opera/bot.sock"
+    "botSocket": "string"
   },
 
   // Anthropic API key for Claude Code instances
@@ -64,10 +66,11 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
 ## Validation Rules
 
 - **Project names**: Must match `^[a-z0-9][a-z0-9-]*[a-z0-9]$` (lowercase slug, no leading/trailing hyphens)
-- **rootDir**: Must be an absolute path (after `~` expansion). Must exist on disk.
+- **root**: Must be an absolute path (after `~` expansion). Must exist on disk.
 - **windows**: Non-empty array of strings. Each string must be a valid tmux window name.
-- **envCopyPatterns**: Valid file glob patterns. Relative to rootDir.
+- **envFiles**: Paths to .env files. Relative to root.
 - **defaultBranch**: Non-empty string, valid git branch name.
+- **setupCommand**: Optional shell command to run after creating a new worktree.
 - **botToken**: Must match Telegram bot token format (`\d+:[A-Za-z0-9_-]+`).
 - **allowedUsers**: Array of positive integers (Telegram user IDs).
 - **socketDir**: Valid directory path. Created if it doesn't exist.
@@ -89,27 +92,29 @@ pub struct OperaConfig {
     pub log_level: LogLevel,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectConfig {
-    pub root_dir: PathBuf,
+    pub root: String,
+    #[serde(default = "default_default_branch")]
+    pub default_branch: String,
     #[serde(default = "default_windows")]
     pub windows: Vec<String>,
     #[serde(default)]
-    pub env_copy_patterns: Vec<String>,
-    #[serde(default = "default_branch")]
-    pub default_branch: String,
-    pub telegram_chat_id: Option<i64>,
+    pub env_files: Vec<String>,
+    #[serde(default)]
+    pub setup_command: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelegramConfig {
     pub bot_token: String,
+    pub chat_id: i64,
     #[serde(default)]
-    pub allowed_users: Vec<i64>,
-    pub api_id: Option<i64>,
-    pub api_hash: Option<String>,
+    pub topic_id: Option<i64>,
+    #[serde(default = "default_bot_socket")]
+    pub bot_socket: String,
 }
 ```
 

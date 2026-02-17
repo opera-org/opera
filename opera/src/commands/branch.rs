@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use crate::git;
 use crate::socket::SocketResponse;
-use crate::state::{AppState, BranchState, BranchStatus};
+use crate::state::{self, AppState, BranchState, BranchStatus};
 use crate::tmux;
 
 pub async fn handle_create(
@@ -108,6 +108,15 @@ pub async fn handle_create(
     if let Err(e) = app.persist() {
         return SocketResponse::error(format!("Failed to persist state: {e}"));
     }
+
+    let config = app.config.clone();
+    drop(app);
+
+    // Notify bot (best-effort). Bot looks up chatId from its own store.
+    state::notify_bot(&config, "branch:created", &serde_json::json!({
+        "projectName": project_name,
+        "branchName": branch,
+    })).await;
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,
@@ -262,6 +271,15 @@ pub async fn handle_remove(
     if let Err(e) = app.persist() {
         return SocketResponse::error(format!("Failed to persist state: {e}"));
     }
+
+    let config = app.config.clone();
+    drop(app);
+
+    // Notify bot (best-effort). Bot looks up chatId from its own store.
+    state::notify_bot(&config, "branch:removed", &serde_json::json!({
+        "projectName": project_name,
+        "branchName": branch,
+    })).await;
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,

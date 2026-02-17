@@ -115,6 +115,12 @@ export class TaskManager {
 		return this.store.getByName(name);
 	}
 
+	getActiveTaskByNameAndProject(taskName: string, projectId: string) {
+		return this.store
+			.getActiveByProjectId(projectId)
+			.find((t) => t.taskName === taskName);
+	}
+
 	getActiveTasks() {
 		return this.store.getActive();
 	}

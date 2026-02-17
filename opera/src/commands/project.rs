@@ -54,59 +54,55 @@ pub async fn handle_start(
     let windows = &project_config.windows;
 
     // Check if tmux socket already exists for this project
-    if tmux::socket_exists(&project_name) {
-        // Already running — just update state and tell user to attach
+    let (status, sessions) = if tmux::socket_exists(&project_name) {
+        // Already running — just update state
         let sessions = tmux::list_sessions(&project_name).unwrap_or_default();
         update_project_state(&mut app, &project_name, root_dir, &sessions);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
-        return SocketResponse::success(serde_json::json!({
-            "project": project_name,
-            "status": "already_running",
-            "sessions": sessions,
-            "attach": format!("tmux -L opera-{project_name} attach"),
-        }));
-    }
+        ("already_running", sessions)
+    } else {
+        // Discover existing git worktrees
+        let worktrees = match git::list_worktrees(root_dir) {
+            Ok(wt) => wt,
+            Err(e) => {
+                return SocketResponse::error(format!("Failed to list worktrees: {e}"));
+            }
+        };
 
-    // Discover existing git worktrees
-    let worktrees = match git::list_worktrees(root_dir) {
-        Ok(wt) => wt,
-        Err(e) => {
-            return SocketResponse::error(format!("Failed to list worktrees: {e}"));
+        // Create the main/default branch session first (this starts the tmux server)
+        if let Err(e) = tmux::create_branch_session(&project_name, default_branch, root_dir, windows) {
+            return SocketResponse::error(format!("Failed to create main session: {e}"));
         }
+
+        let mut sessions_created = vec![default_branch.clone()];
+
+        // Create sessions for any other worktree branches
+        for wt in &worktrees {
+            if wt.branch == *default_branch {
+                continue;
+            }
+            let dir = wt.path.to_string_lossy();
+            if let Err(e) = tmux::create_branch_session(&project_name, &wt.branch, &dir, windows) {
+                eprintln!("Warning: failed to create session for branch '{}': {e}", wt.branch);
+                continue;
+            }
+            sessions_created.push(wt.branch.clone());
+        }
+
+        // Update state
+        update_project_state(&mut app, &project_name, root_dir, &sessions_created);
+        if let Err(e) = app.persist() {
+            return SocketResponse::error(format!("Failed to persist state: {e}"));
+        }
+        ("started", sessions_created)
     };
-
-    // Create the main/default branch session first (this starts the tmux server)
-    if let Err(e) = tmux::create_branch_session(&project_name, default_branch, root_dir, windows) {
-        return SocketResponse::error(format!("Failed to create main session: {e}"));
-    }
-
-    let mut sessions_created = vec![default_branch.clone()];
-
-    // Create sessions for any other worktree branches
-    for wt in &worktrees {
-        if wt.branch == *default_branch {
-            continue;
-        }
-        let dir = wt.path.to_string_lossy();
-        if let Err(e) = tmux::create_branch_session(&project_name, &wt.branch, &dir, windows) {
-            eprintln!("Warning: failed to create session for branch '{}': {e}", wt.branch);
-            continue;
-        }
-        sessions_created.push(wt.branch.clone());
-    }
-
-    // Update state
-    update_project_state(&mut app, &project_name, root_dir, &sessions_created);
-    if let Err(e) = app.persist() {
-        return SocketResponse::error(format!("Failed to persist state: {e}"));
-    }
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,
-        "status": "started",
-        "sessions": sessions_created,
+        "status": status,
+        "sessions": sessions,
         "attach": format!("tmux -L opera-{project_name} attach"),
     }))
 }

@@ -26,11 +26,16 @@ async function main() {
 		});
 	});
 
+	// Fetch bot info (needed for deep link construction)
+	const me = await bot.api.getMe();
+
 	// Start unix socket server for opera server communication
 	const socketServer = new SocketServer(
 		config.OPERA_SOCKET_PATH,
 		projectManager,
+		taskManager,
 		bot.api,
+		me.username,
 	);
 	socketServer.start();
 

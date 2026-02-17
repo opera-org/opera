@@ -20,8 +20,21 @@ export class ProjectManager {
 			id: crypto.randomUUID(),
 			projectName: params.projectName,
 			status: "active",
-			createdBy: 0, // Set by opera server, not relevant for socket-created projects
 			chatId: params.chatId,
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+		};
+		this.store.set(project);
+		return project;
+	}
+
+	async createPendingProject(params: {
+		projectName: string;
+	}): Promise<ProjectState> {
+		const project: ProjectState = {
+			id: crypto.randomUUID(),
+			projectName: params.projectName,
+			status: "pending_group",
 			createdAt: Date.now(),
 			updatedAt: Date.now(),
 		};
@@ -55,8 +68,9 @@ export class ProjectManager {
 		if (!project?.chatId) return;
 
 		const activeTasks = this.taskManager.getActiveTasksByProjectId(projectId);
+		const hasPendingBranches = (project.pendingBranches ?? []).length > 0;
 
-		if (activeTasks.length === 0) {
+		if (activeTasks.length === 0 && !hasPendingBranches) {
 			await api.sendMessage(
 				project.chatId,
 				"No active tasks to sync. Use /task <name> <prompt> in the General topic to create one.",
@@ -131,11 +145,52 @@ export class ProjectManager {
 			}
 		}
 
-		const count = activeTasks.length;
-		if (count > 0) {
+		// Create topics for any branches that were queued before the project was linked
+		const pendingBranches = project.pendingBranches ?? [];
+		for (const branchName of pendingBranches) {
+			// Skip if a task with this name already exists
+			const existing = this.taskManager.getActiveTaskByNameAndProject(
+				branchName,
+				projectId,
+			);
+			if (existing) continue;
+
+			try {
+				const topic = await api.createForumTopic(chatId, branchName);
+				await this.taskManager.createTask({
+					taskName: branchName,
+					prompt: "Branch created via CLI",
+					chatId,
+					topicId: topic.message_thread_id,
+					projectId,
+				});
+				await api.sendMessage(
+					chatId,
+					`Branch <b>${branchName}</b> synced. Send a message here to start planning.`,
+					{
+						message_thread_id: topic.message_thread_id,
+						parse_mode: "HTML",
+					},
+				);
+			} catch (err) {
+				console.error(
+					`Failed to sync pending branch "${branchName}" for project "${project.projectName}":`,
+					err,
+				);
+			}
+		}
+
+		// Clear pending branches after sync
+		if (pendingBranches.length > 0) {
+			project.pendingBranches = undefined;
+			this.store.set(project);
+		}
+
+		const totalSynced = activeTasks.length + pendingBranches.length;
+		if (totalSynced > 0) {
 			await api.sendMessage(
 				chatId,
-				`Synced ${count} task(s). Use /task <name> <prompt> to create new ones.`,
+				`Synced ${totalSynced} task(s). Use /task <name> <prompt> to create new ones.`,
 			);
 		}
 	}
@@ -148,6 +203,10 @@ export class ProjectManager {
 
 	getProjectByName(name: string) {
 		return this.store.getByName(name);
+	}
+
+	getRemovedProjectByName(name: string) {
+		return this.store.getRemovedByName(name);
 	}
 
 	getProjectByChatId(chatId: number) {

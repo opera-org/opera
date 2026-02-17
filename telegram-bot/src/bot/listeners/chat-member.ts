@@ -1,4 +1,4 @@
-import { type Bot, InlineKeyboard } from "grammy";
+import { type Api, type Bot, InlineKeyboard } from "grammy";
 import type { ProjectManager } from "../../projects/project-manager.ts";
 
 export function registerChatMemberListener(
@@ -106,7 +106,7 @@ export function registerChatMemberListener(
 	});
 }
 
-async function linkProject(
+export async function linkProject(
 	api: Api,
 	projectManager: ProjectManager,
 	project: { id: string; projectName: string },
@@ -136,5 +136,3 @@ async function linkProject(
 		);
 	}
 }
-
-type Api = import("grammy").Api;

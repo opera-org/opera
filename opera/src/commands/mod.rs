@@ -26,6 +26,7 @@ pub async fn dispatch(
         "branch:create" => branch::handle_create(&request.payload, app_state).await,
         "branch:start" => branch::handle_start(&request.payload, app_state).await,
         "branch:remove" => branch::handle_remove(&request.payload, app_state).await,
+        "branch:prune" => branch::handle_prune(&request.payload, app_state).await,
         "branch:list" => branch::handle_list(&request.payload, app_state).await,
 
         // Task commands

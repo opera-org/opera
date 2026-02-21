@@ -116,6 +116,45 @@ pub fn remove_worktree(repo_root: &str, worktree_path: &str, force: bool) -> Res
     Ok(())
 }
 
+/// Delete a local git branch. Uses `-d` by default, `-D` if `force` is true.
+pub fn delete_branch(repo_root: &str, branch: &str, force: bool) -> Result<()> {
+    let flag = if force { "-D" } else { "-d" };
+    let output = Command::new("git")
+        .args(["-C", repo_root, "branch", flag, branch])
+        .output()
+        .context("Failed to run git branch delete")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("git branch {flag} failed: {stderr}");
+    }
+
+    Ok(())
+}
+
+/// List branches that have been merged into `target_branch`.
+/// Returns branch names excluding the target branch itself.
+pub fn list_merged_branches(repo_root: &str, target_branch: &str) -> Result<Vec<String>> {
+    let output = Command::new("git")
+        .args(["-C", repo_root, "branch", "--merged", target_branch])
+        .output()
+        .context("Failed to run git branch --merged")?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("git branch --merged failed: {stderr}");
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let branches = stdout
+        .lines()
+        .map(|line| line.trim().trim_start_matches("* ").to_string())
+        .filter(|name| !name.is_empty() && name != target_branch)
+        .collect();
+
+    Ok(branches)
+}
+
 /// Check if a worktree has uncommitted changes.
 pub fn is_worktree_dirty(worktree_path: &str) -> Result<bool> {
     let output = Command::new("git")

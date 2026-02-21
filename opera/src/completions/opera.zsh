@@ -21,6 +21,7 @@ _opera() {
         'start:Start the project (tmux sessions for all branches)'
         'remove:Remove the project'
         'branch:Branch management'
+        'prune:Remove branches merged into default branch'
     )
 
     local -a branch_keyword_subcommands

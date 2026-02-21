@@ -51,7 +51,7 @@ _opera() {
                     # Assume project name — offer subcommands + branch names
                     local branches
                     branches=$(_opera_branches "$word1")
-                    COMPREPLY=($(compgen -W "start remove branch $branches" -- "$cur"))
+                    COMPREPLY=($(compgen -W "start remove branch prune $branches" -- "$cur"))
                     ;;
             esac
             ;;

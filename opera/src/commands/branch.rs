@@ -266,6 +266,11 @@ pub async fn handle_remove(
         }
     }
 
+    // Delete git branch ref (non-fatal — branch may already be gone)
+    if let Err(e) = git::delete_branch(root_dir, &branch, force) {
+        eprintln!("Warning: failed to delete git branch '{branch}': {e}");
+    }
+
     // Remove branch from state
     if let Some(project_state) = app.state.projects.get_mut(&project_name) {
         project_state.branches.remove(&branch);
@@ -288,6 +293,168 @@ pub async fn handle_remove(
         "project": project_name,
         "branch": branch,
         "status": "removed",
+    }))
+}
+
+pub async fn handle_prune(
+    payload: &serde_json::Value,
+    app_state: &Arc<Mutex<AppState>>,
+) -> SocketResponse {
+    let project_name = match payload.get("project").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'project' in payload"),
+    };
+    let force = payload
+        .get("force")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let mut app = app_state.lock().await;
+
+    // Validate project in config
+    let project_config = match app.config.projects.get(&project_name) {
+        Some(cfg) => cfg.clone(),
+        None => {
+            return SocketResponse::error(format!(
+                "Project '{project_name}' not found in config"
+            ))
+        }
+    };
+
+    let root_dir = &project_config.root;
+    let default_branch = &project_config.default_branch;
+
+    // Get merged branches from git
+    let merged = match git::list_merged_branches(root_dir, default_branch) {
+        Ok(branches) => branches,
+        Err(e) => {
+            return SocketResponse::error(format!("Failed to list merged branches: {e}"))
+        }
+    };
+
+    if merged.is_empty() {
+        return SocketResponse::success(serde_json::json!({
+            "project": project_name,
+            "pruned": [],
+            "errors": [],
+        }));
+    }
+
+    // Only prune branches that are tracked in state
+    let tracked_branches: Vec<String> = match app.state.projects.get(&project_name) {
+        Some(ps) => ps
+            .branches
+            .keys()
+            .filter(|b| merged.contains(b) && *b != default_branch)
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    };
+
+    if tracked_branches.is_empty() {
+        // Still delete git branch refs for merged branches not in state
+        let mut pruned = Vec::new();
+        let mut errors = Vec::new();
+        for branch in &merged {
+            if branch == default_branch {
+                continue;
+            }
+            match git::delete_branch(root_dir, branch, force) {
+                Ok(()) => pruned.push(branch.clone()),
+                Err(e) => errors.push(format!("{branch}: {e}")),
+            }
+        }
+        return SocketResponse::success(serde_json::json!({
+            "project": project_name,
+            "pruned": pruned,
+            "errors": errors,
+        }));
+    }
+
+    // If not force, check for dirty worktrees
+    if !force {
+        for branch in &tracked_branches {
+            if let Some(ps) = app.state.projects.get(&project_name) {
+                if let Some(bs) = ps.branches.get(branch) {
+                    if let Some(ref wt_path) = bs.worktree_path {
+                        let wt_str = wt_path.to_string_lossy().to_string();
+                        match git::is_worktree_dirty(&wt_str) {
+                            Ok(true) => {
+                                return SocketResponse::error(format!(
+                                    "Branch '{branch}' has uncommitted changes. Use --force to prune anyway."
+                                ));
+                            }
+                            Ok(false) => {}
+                            Err(_) => {} // worktree may not exist on disk
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut pruned = Vec::new();
+    let mut errors = Vec::new();
+
+    // Clean up tracked branches (tmux + worktree + git branch + state)
+    for branch in &tracked_branches {
+        // Kill tmux session (best-effort)
+        let session = tmux::session_name(&project_name, branch);
+        let _ = tmux::kill_session(&project_name, &session);
+
+        // Remove worktree (best-effort)
+        if let Some(ps) = app.state.projects.get(&project_name) {
+            if let Some(bs) = ps.branches.get(branch) {
+                if let Some(ref wt_path) = bs.worktree_path {
+                    let wt_str = wt_path.to_string_lossy().to_string();
+                    let _ = git::remove_worktree(root_dir, &wt_str, force);
+                }
+            }
+        }
+
+        // Delete git branch ref
+        if let Err(e) = git::delete_branch(root_dir, branch, force) {
+            errors.push(format!("{branch}: {e}"));
+        }
+
+        // Remove from state
+        if let Some(ps) = app.state.projects.get_mut(&project_name) {
+            ps.branches.remove(branch);
+        }
+
+        pruned.push(branch.clone());
+    }
+
+    // Also delete git refs for merged branches not tracked in state
+    for branch in &merged {
+        if branch == default_branch || tracked_branches.contains(branch) {
+            continue;
+        }
+        match git::delete_branch(root_dir, branch, force) {
+            Ok(()) => pruned.push(branch.clone()),
+            Err(e) => errors.push(format!("{branch}: {e}")),
+        }
+    }
+
+    if let Err(e) = app.persist() {
+        return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    let config = app.config.clone();
+    drop(app);
+
+    // Notify bot for each pruned branch
+    for branch in &pruned {
+        state::notify_bot(&config, "branch:removed", &serde_json::json!({
+            "projectName": project_name,
+            "branchName": branch,
+        })).await;
+    }
+
+    SocketResponse::success(serde_json::json!({
+        "project": project_name,
+        "pruned": pruned,
+        "errors": errors,
     }))
 }
 

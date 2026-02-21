@@ -17,6 +17,7 @@ const AFTER_HELP: &str = "\
   \x1b[1mBranch-level:\x1b[0m
     opera <project> branch <name>      Create a new branch (worktree + tmux session)
     opera <project> branch ls          List branches in a project
+    opera <project> prune [--force]    Remove branches merged into default branch
     opera <project> <branch> start     Attach info for an existing branch
     opera <project> <branch> remove    Remove a branch (worktree + tmux session)
 
@@ -272,6 +273,7 @@ fn print_project_help(project: &str) {
     println!("  remove             Remove the project");
     println!("  branch <name>      Create a new branch");
     println!("  branch ls          List branches");
+    println!("  prune [--force]    Remove branches merged into default branch");
     println!("  <branch> start     Get attach info for a branch");
     println!("  <branch> remove    Remove a branch");
     println!();
@@ -279,6 +281,7 @@ fn print_project_help(project: &str) {
     println!("  opera {project} start");
     println!("  opera {project} branch my-feature");
     println!("  opera {project} branch ls");
+    println!("  opera {project} prune");
 }
 
 fn print_branch_subcommand_help(project: &str) {
@@ -385,6 +388,16 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                         payload: serde_json::json!({ "project": project }),
                     };
                     send_and_print("project:remove", request).await
+                }
+                "prune" => {
+                    let request = SocketRequest {
+                        command: "branch:prune".to_string(),
+                        payload: serde_json::json!({
+                            "project": project,
+                            "force": force,
+                        }),
+                    };
+                    send_and_print("branch:prune", request).await
                 }
                 "branch" => {
                     // opera <project> branch (no further args)
@@ -627,6 +640,51 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
             let project = data["project"].as_str().unwrap_or("?");
             let branch = data["branch"].as_str().unwrap_or("?");
             format!("Removed branch '{branch}' from project '{project}'")
+        }
+        "branch:prune" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let pruned = data["pruned"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let errors = data["errors"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+
+            if pruned.is_empty() && errors.is_empty() {
+                return format!("No merged branches to prune in project '{project}'");
+            }
+
+            let mut out = String::new();
+            if !pruned.is_empty() {
+                out.push_str(&format!(
+                    "Pruned {} branch{} from project '{project}':\n",
+                    pruned.len(),
+                    if pruned.len() == 1 { "" } else { "es" },
+                ));
+                for b in &pruned {
+                    out.push_str(&format!("  - {b}\n"));
+                }
+            }
+            if !errors.is_empty() {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str("Errors:\n");
+                for e in &errors {
+                    out.push_str(&format!("  - {e}\n"));
+                }
+            }
+            out.trim_end().to_string()
         }
         "branch:list" => {
             let project = data["project"].as_str().unwrap_or("?");

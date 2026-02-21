@@ -72,9 +72,10 @@ pub async fn handle_create(
     }
 
     // Create tmux session for the branch
+    let session = tmux::session_name(&project_name, &branch);
     if let Err(e) = tmux::create_branch_session(
         &project_name,
-        &branch,
+        &session,
         &worktree_str,
         &project_config.windows,
     ) {
@@ -99,7 +100,7 @@ pub async fn handle_create(
         BranchState {
             name: branch.clone(),
             worktree_path: Some(worktree_path.clone()),
-            tmux_session: Some(branch.clone()),
+            tmux_session: Some(session),
             tasks: HashMap::new(),
             status: BranchStatus::Active,
         },
@@ -122,7 +123,7 @@ pub async fn handle_create(
         "project": project_name,
         "branch": branch,
         "worktreePath": worktree_str,
-        "attach": format!("tmux -L opera-{project_name} attach -t {branch}"),
+        "attach": format!("tmux -L opera-{project_name} attach -t {project_name}/{branch}"),
     }))
 }
 
@@ -159,16 +160,17 @@ pub async fn handle_start(
     }
 
     // Verify tmux session exists
-    if !tmux::session_exists(&project_name, &branch) {
+    let session = tmux::session_name(&project_name, &branch);
+    if !tmux::session_exists(&project_name, &session) {
         return SocketResponse::error(format!(
-            "Tmux session '{branch}' not found for project '{project_name}'"
+            "Tmux session '{session}' not found for project '{project_name}'"
         ));
     }
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,
         "branch": branch,
-        "attach": format!("tmux -L opera-{project_name} attach -t {branch}"),
+        "attach": format!("tmux -L opera-{project_name} attach -t {session}"),
     }))
 }
 
@@ -251,8 +253,9 @@ pub async fn handle_remove(
     }
 
     // Kill tmux session (best-effort)
-    if let Err(e) = tmux::kill_session(&project_name, &branch) {
-        eprintln!("Warning: failed to kill tmux session '{branch}': {e}");
+    let session = tmux::session_name(&project_name, &branch);
+    if let Err(e) = tmux::kill_session(&project_name, &session) {
+        eprintln!("Warning: failed to kill tmux session '{session}': {e}");
     }
 
     // Remove git worktree

@@ -279,8 +279,8 @@ fn print_branch_help(project: &str, branch: &str) {
     println!("  task <name>        Create a task");
     println!("  task ls            List tasks");
     println!("  <task> remove      Remove a task");
-    println!("  <task> claude      Spawn Claude on a task                  [coming soon]");
-    println!("  <task> stop        Stop Claude on a task                   [coming soon]");
+    println!("  <task> claude      Spawn Claude on a task");
+    println!("  <task> stop        Stop Claude on a task");
     println!();
     println!("Examples:");
     println!("  opera {project} {branch} start");
@@ -328,8 +328,8 @@ fn extract_flags(raw: &[String]) -> (Vec<String>, bool) {
 ///   opera <project> <branch> task <name>     -> task:create
 ///   opera <project> <branch> task ls         -> task:list
 ///   opera <project> <branch> <task> remove   -> task:remove
-///   opera <project> <branch> <task> claude   -> claude:spawn    [coming soon]
-///   opera <project> <branch> <task> stop     -> claude:stop     [coming soon]
+///   opera <project> <branch> <task> claude   -> claude:spawn
+///   opera <project> <branch> <task> stop     -> claude:stop
 async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
     let (args, force) = extract_flags(raw_args);
 
@@ -488,14 +488,28 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                             };
                             send_and_print("task:remove", request).await
                         }
-                        "claude" => not_implemented(
-                            &format!("{project} {branch} {task} claude"),
-                            "Claude spawning is not yet implemented.",
-                        ),
-                        "stop" => not_implemented(
-                            &format!("{project} {branch} {task} stop"),
-                            "Claude spawning is not yet implemented.",
-                        ),
+                        "claude" => {
+                            let request = SocketRequest {
+                                command: "claude:spawn".to_string(),
+                                payload: serde_json::json!({
+                                    "project": project,
+                                    "branch": branch,
+                                    "task": task,
+                                }),
+                            };
+                            send_and_print("claude:spawn", request).await
+                        }
+                        "stop" => {
+                            let request = SocketRequest {
+                                command: "claude:stop".to_string(),
+                                payload: serde_json::json!({
+                                    "project": project,
+                                    "branch": branch,
+                                    "task": task,
+                                }),
+                            };
+                            send_and_print("claude:stop", request).await
+                        }
                         _ => {
                             anyhow::bail!(
                                 "Unknown command: opera {} {} {} {}\nTry `opera --help`",
@@ -744,6 +758,18 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                 ));
             }
             out.trim_end().to_string()
+        }
+        "claude:spawn" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let task = data["task"].as_str().unwrap_or("?");
+            format!("Spawned Claude on task '{task}' (branch '{branch}', project '{project}')")
+        }
+        "claude:stop" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let task = data["task"].as_str().unwrap_or("?");
+            format!("Stopped Claude on task '{task}' (branch '{branch}', project '{project}')")
         }
         "status:get" => {
             let mut out = String::new();

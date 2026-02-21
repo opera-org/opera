@@ -76,7 +76,8 @@ pub async fn handle_create(
         .unwrap_or_else(|| project_config.root.clone());
 
     // Create tmux window
-    if let Err(e) = tmux::create_task_window(&project_name, &branch, &task, &dir) {
+    let session = tmux::session_name(&project_name, &branch);
+    if let Err(e) = tmux::create_task_window(&project_name, &session, &task, &dir) {
         return SocketResponse::error(format!("Failed to create tmux window: {e}"));
     }
 
@@ -101,7 +102,7 @@ pub async fn handle_create(
         "project": project_name,
         "branch": branch,
         "task": task,
-        "attach": format!("tmux -L opera-{project_name} attach -t {branch}:{task}"),
+        "attach": format!("tmux -L opera-{project_name} attach -t {session}:{task}"),
     }))
 }
 
@@ -159,7 +160,8 @@ pub async fn handle_remove(
     }
 
     // Kill tmux window (idempotent)
-    if let Err(e) = tmux::kill_window(&project_name, &branch, &task) {
+    let session = tmux::session_name(&project_name, &branch);
+    if let Err(e) = tmux::kill_window(&project_name, &session, &task) {
         eprintln!("Warning: failed to kill tmux window '{task}': {e}");
     }
 
@@ -281,7 +283,8 @@ pub async fn handle_claude_spawn(
         .unwrap_or_else(|| project_config.root.clone());
 
     // Spawn claude
-    if let Err(e) = claude::spawn_claude(&project_name, &branch, &task, &worktree_path, &task, false) {
+    let session = tmux::session_name(&project_name, &branch);
+    if let Err(e) = claude::spawn_claude(&project_name, &session, &task, &worktree_path, &task, false) {
         return SocketResponse::error(format!("Failed to spawn Claude: {e}"));
     }
 
@@ -341,7 +344,8 @@ pub async fn handle_claude_stop(
     }
 
     // Stop claude
-    if let Err(e) = claude::stop_claude(&project_name, &branch, &task) {
+    let session = tmux::session_name(&project_name, &branch);
+    if let Err(e) = claude::stop_claude(&project_name, &session, &task) {
         return SocketResponse::error(format!("Failed to stop Claude: {e}"));
     }
 

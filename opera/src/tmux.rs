@@ -17,6 +17,11 @@ pub fn tmux(project: &str) -> Command {
     cmd
 }
 
+/// Build the tmux session name for a branch: `<project>/<branch>`.
+pub fn session_name(project: &str, branch: &str) -> String {
+    format!("{project}/{branch}")
+}
+
 /// Check if a tmux socket file exists for the given project.
 pub fn socket_exists(project: &str) -> bool {
     tmux(project)

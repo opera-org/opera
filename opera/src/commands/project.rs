@@ -208,14 +208,20 @@ pub async fn handle_start(
     let windows = &project_config.windows;
 
     // Check if tmux socket already exists for this project
-    let (status, sessions) = if tmux::socket_exists(&project_name) {
+    let (status, branches) = if tmux::socket_exists(&project_name) {
         // Already running — just update state
+        // list_sessions returns full session names (project/branch), extract branch names
         let sessions = tmux::list_sessions(&project_name).unwrap_or_default();
-        update_project_state(&mut app, &project_name, root_dir, &sessions);
+        let prefix = format!("{}/", project_name);
+        let branch_names: Vec<String> = sessions
+            .iter()
+            .map(|s| s.strip_prefix(&prefix).unwrap_or(s).to_string())
+            .collect();
+        update_project_state(&mut app, &project_name, root_dir, &branch_names);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
-        ("already_running", sessions)
+        ("already_running", branch_names)
     } else {
         // Discover existing git worktrees
         let worktrees = match git::list_worktrees(root_dir) {
@@ -226,11 +232,12 @@ pub async fn handle_start(
         };
 
         // Create the main/default branch session first (this starts the tmux server)
-        if let Err(e) = tmux::create_branch_session(&project_name, default_branch, root_dir, windows) {
+        let default_session = tmux::session_name(&project_name, default_branch);
+        if let Err(e) = tmux::create_branch_session(&project_name, &default_session, root_dir, windows) {
             return SocketResponse::error(format!("Failed to create main session: {e}"));
         }
 
-        let mut sessions_created = vec![default_branch.clone()];
+        let mut branches_created = vec![default_branch.clone()];
 
         // Create sessions for any other worktree branches
         for wt in &worktrees {
@@ -238,25 +245,26 @@ pub async fn handle_start(
                 continue;
             }
             let dir = wt.path.to_string_lossy();
-            if let Err(e) = tmux::create_branch_session(&project_name, &wt.branch, &dir, windows) {
+            let session = tmux::session_name(&project_name, &wt.branch);
+            if let Err(e) = tmux::create_branch_session(&project_name, &session, &dir, windows) {
                 eprintln!("Warning: failed to create session for branch '{}': {e}", wt.branch);
                 continue;
             }
-            sessions_created.push(wt.branch.clone());
+            branches_created.push(wt.branch.clone());
         }
 
         // Update state
-        update_project_state(&mut app, &project_name, root_dir, &sessions_created);
+        update_project_state(&mut app, &project_name, root_dir, &branches_created);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
-        ("started", sessions_created)
+        ("started", branches_created)
     };
 
     SocketResponse::success(serde_json::json!({
         "project": project_name,
         "status": status,
-        "sessions": sessions,
+        "sessions": branches,
         "attach": format!("tmux -L opera-{project_name} attach"),
     }))
 }
@@ -282,14 +290,15 @@ fn update_project_state(
     project.status = ProjectStatus::Active;
     project.tmux_socket = Some(format!("opera-{project_name}"));
 
-    for session in sessions {
+    for branch in sessions {
+        let session = tmux::session_name(project_name, &branch);
         project
             .branches
-            .entry(session.clone())
+            .entry(branch.clone())
             .or_insert_with(|| BranchState {
-                name: session.clone(),
+                name: branch.clone(),
                 worktree_path: None,
-                tmux_session: Some(session.clone()),
+                tmux_session: Some(session),
                 tasks: HashMap::new(),
                 status: BranchStatus::Active,
             });

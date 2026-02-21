@@ -54,6 +54,8 @@ enum StaticCommand {
     Init,
     /// List all projects
     Ls,
+    /// Kill server, clear state, and restart fresh
+    Reset,
     /// Enter AFK mode
     Afk,
     /// Return from AFK mode
@@ -145,6 +147,10 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
             };
             send_and_print("project:list", request).await
         }
+        StaticCommand::Reset => {
+            handle_reset()?;
+            Ok(())
+        }
         StaticCommand::Afk => {
             not_implemented("afk", "")
         }
@@ -174,6 +180,48 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
                 send_and_print("project:remove", request).await
             }
         },    }
+}
+
+// ---------------------------------------------------------------------------
+// Reset
+// ---------------------------------------------------------------------------
+
+fn handle_reset() -> Result<()> {
+    let cfg = config::load_config().context("Failed to load config")?;
+    let socket_dir = PathBuf::from(&cfg.socket_dir);
+    let socket_path = socket_dir.join("opera.sock");
+    let state_path = socket_dir.join("state.json");
+
+    // 1. Kill opera-server if running
+    if socket_path.exists() {
+        eprintln!("Killing opera-server...");
+        // Send a connect then drop — server will notice. But just pkill to be sure.
+        let _ = std::process::Command::new("pkill")
+            .args(["-f", "opera-server"])
+            .status();
+        // Give it a moment to die
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+
+    // 2. Remove socket file
+    if socket_path.exists() {
+        std::fs::remove_file(&socket_path)
+            .with_context(|| format!("Failed to remove {}", socket_path.display()))?;
+        eprintln!("Removed {}", socket_path.display());
+    }
+
+    // 3. Remove state file
+    if state_path.exists() {
+        std::fs::remove_file(&state_path)
+            .with_context(|| format!("Failed to remove {}", state_path.display()))?;
+        eprintln!("Removed {}", state_path.display());
+    }
+
+    // 4. Restart server
+    ensure_server_running(&socket_path)?;
+    eprintln!("opera-server restarted.");
+
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

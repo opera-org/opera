@@ -110,3 +110,44 @@ pub fn expand_tilde(path: &str) -> String {
     }
     path.to_string()
 }
+
+pub fn validate_config(config: &OperaConfig) -> Result<()> {
+    for (name, project) in &config.projects {
+        // Validate project name is a valid slug
+        if name.is_empty() || !name.chars().next().unwrap().is_alphanumeric() {
+            anyhow::bail!("Invalid project name '{name}': must start with alphanumeric");
+        }
+        if !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            anyhow::bail!(
+                "Invalid project name '{name}': must contain only alphanumeric, hyphens, underscores"
+            );
+        }
+
+        // Validate root directory exists
+        let root = std::path::Path::new(&project.root);
+        if !root.exists() {
+            anyhow::bail!(
+                "Project '{name}' root directory does not exist: {}",
+                project.root
+            );
+        }
+
+        // Validate windows are non-empty strings
+        for window in &project.windows {
+            if window.trim().is_empty() {
+                anyhow::bail!("Project '{name}' has an empty window name");
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn reload_config() -> Result<OperaConfig> {
+    let config = load_config()?;
+    validate_config(&config)?;
+    Ok(config)
+}

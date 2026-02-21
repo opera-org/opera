@@ -136,9 +136,7 @@ fn not_implemented(cmd: &str, tip: &str) -> Result<()> {
 
 async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
     match cmd {
-        StaticCommand::Init => {
-            not_implemented("init", "To add a project, edit ~/.config/opera/opera.json directly.")
-        }
+        StaticCommand::Init => opera_lib::init::run_init_wizard(),
         StaticCommand::Ls => {
             let request = SocketRequest {
                 command: "project:list".to_string(),
@@ -154,7 +152,18 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {
-                not_implemented("project init", "To add a project, edit ~/.config/opera/opera.json or use the API directly.")
+                let answers = opera_lib::init::run_project_init_wizard()?;
+                let request = SocketRequest {
+                    command: "project:init".to_string(),
+                    payload: serde_json::json!({
+                        "project": answers.name,
+                        "root": answers.root,
+                        "defaultBranch": answers.default_branch,
+                        "windows": answers.windows,
+                        "envFiles": answers.env_files,
+                    }),
+                };
+                send_and_print("project:init", request).await
             }
             ProjectAction::Remove { name } => {
                 let request = SocketRequest {
@@ -565,6 +574,11 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                 ));
             }
             out.trim_end().to_string()
+        }
+        "project:init" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let root = data["root"].as_str().unwrap_or("?");
+            format!("Initialized project '{project}' (root: {root})\n  Start it with: opera {project} start")
         }
         "project:remove" => {
             let project = data["project"].as_str().unwrap_or("?");

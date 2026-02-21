@@ -1,5 +1,6 @@
 pub mod claude;
 pub mod commands;
+pub mod completions;
 pub mod config;
 pub mod git;
 pub mod init;

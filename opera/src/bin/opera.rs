@@ -19,7 +19,7 @@ const AFTER_HELP: &str = "\
     opera <project> <branch> start     Attach info for an existing branch
     opera <project> <branch> remove    Remove a branch (worktree + tmux session)
 
-  \x1b[1mTask-level:\x1b[0m                                                       [coming soon]
+  \x1b[1mTask-level:\x1b[0m
     opera <project> <branch> task <name>    Create a task
     opera <project> <branch> task ls        List tasks
     opera <project> <branch> <task> remove  Remove a task
@@ -209,11 +209,11 @@ fn print_branch_help(project: &str, branch: &str) {
     println!("Commands:");
     println!("  start              Get attach info for this branch");
     println!("  remove [--force]   Remove this branch (worktree + tmux session)");
-    println!("  task <name>        Create a task                            [coming soon]");
-    println!("  task ls            List tasks                               [coming soon]");
-    println!("  <task> remove      Remove a task                            [coming soon]");
-    println!("  <task> claude      Spawn Claude on a task                   [coming soon]");
-    println!("  <task> stop        Stop Claude on a task                    [coming soon]");
+    println!("  task <name>        Create a task");
+    println!("  task ls            List tasks");
+    println!("  <task> remove      Remove a task");
+    println!("  <task> claude      Spawn Claude on a task                  [coming soon]");
+    println!("  <task> stop        Stop Claude on a task                   [coming soon]");
     println!();
     println!("Examples:");
     println!("  opera {project} {branch} start");
@@ -223,7 +223,7 @@ fn print_branch_help(project: &str, branch: &str) {
 fn print_task_help(project: &str, branch: &str) {
     println!("Usage: opera {project} {branch} task <command>");
     println!();
-    println!("Commands:                                                     [coming soon]");
+    println!("Commands:");
     println!("  <name>    Create a new task");
     println!("  ls        List all tasks on this branch");
     println!();
@@ -258,9 +258,9 @@ fn extract_flags(raw: &[String]) -> (Vec<String>, bool) {
 ///   opera <project> branch ls                -> branch:list
 ///   opera <project> <branch> start           -> branch:start
 ///   opera <project> <branch> remove          -> branch:remove
-///   opera <project> <branch> task <name>     -> task:create     [coming soon]
-///   opera <project> <branch> task ls         -> task:list       [coming soon]
-///   opera <project> <branch> <task> remove   -> task:remove     [coming soon]
+///   opera <project> <branch> task <name>     -> task:create
+///   opera <project> <branch> task ls         -> task:list
+///   opera <project> <branch> <task> remove   -> task:remove
 ///   opera <project> <branch> <task> claude   -> claude:spawn    [coming soon]
 ///   opera <project> <branch> <task> stop     -> claude:stop     [coming soon]
 async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
@@ -387,24 +387,40 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                         return Ok(());
                     }
                     if args[3] == "ls" {
-                        not_implemented(
-                            &format!("{project} {branch} task ls"),
-                            "Task management is not yet implemented.",
-                        )
+                        let request = SocketRequest {
+                            command: "task:list".to_string(),
+                            payload: serde_json::json!({
+                                "project": project,
+                                "branch": branch,
+                            }),
+                        };
+                        send_and_print("task:list", request).await
                     } else {
-                        not_implemented(
-                            &format!("{project} {branch} task {}", args[3]),
-                            "Task management is not yet implemented.",
-                        )
+                        let request = SocketRequest {
+                            command: "task:create".to_string(),
+                            payload: serde_json::json!({
+                                "project": project,
+                                "branch": branch,
+                                "task": &args[3],
+                            }),
+                        };
+                        send_and_print("task:create", request).await
                     }
                 }
                 _ => {
                     let task = &args[2];
                     match args[3].as_str() {
-                        "remove" => not_implemented(
-                            &format!("{project} {branch} {task} remove"),
-                            "Task management is not yet implemented.",
-                        ),
+                        "remove" => {
+                            let request = SocketRequest {
+                                command: "task:remove".to_string(),
+                                payload: serde_json::json!({
+                                    "project": project,
+                                    "branch": branch,
+                                    "task": task,
+                                }),
+                            };
+                            send_and_print("task:remove", request).await
+                        }
                         "claude" => not_implemented(
                             &format!("{project} {branch} {task} claude"),
                             "Claude spawning is not yet implemented.",
@@ -593,6 +609,66 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                 out.push_str(&format!(
                     "{:<name_w$}  {:<status_w$}  {:<branch_w$}  {:<tmux_w$}  {}\n",
                     name, status, branch, tmux, root,
+                ));
+            }
+            out.trim_end().to_string()
+        }
+        "task:create" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let task = data["task"].as_str().unwrap_or("?");
+            let attach = data["attach"].as_str().unwrap_or("");
+
+            let mut out = format!("Created task '{task}' in branch '{branch}' (project '{project}')");
+            if !attach.is_empty() {
+                out.push_str(&format!("\n  Attach: {attach}"));
+            }
+            out
+        }
+        "task:remove" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let task = data["task"].as_str().unwrap_or("?");
+            format!("Removed task '{task}' from branch '{branch}' (project '{project}')")
+        }
+        "task:list" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            let branch = data["branch"].as_str().unwrap_or("?");
+            let tasks = match data["tasks"].as_array() {
+                Some(arr) => arr,
+                None => return format!("No tasks found for branch '{branch}' in project '{project}'"),
+            };
+            if tasks.is_empty() {
+                return format!("No tasks found for branch '{branch}' in project '{project}'");
+            }
+
+            let names: Vec<&str> = tasks
+                .iter()
+                .filter_map(|t| t["name"].as_str())
+                .collect();
+            let modes: Vec<&str> = tasks
+                .iter()
+                .map(|t| t["mode"].as_str().unwrap_or("?"))
+                .collect();
+            let windows: Vec<&str> = tasks
+                .iter()
+                .map(|t| t["tmuxWindow"].as_str().unwrap_or("-"))
+                .collect();
+
+            let name_w = names.iter().map(|s| s.len()).max().unwrap_or(4).max(4);
+            let mode_w = modes.iter().map(|s| s.len()).max().unwrap_or(4).max(4);
+
+            let mut out = format!(
+                "{:<name_w$}  {:<mode_w$}  WINDOW\n",
+                "NAME", "MODE",
+            );
+            for i in 0..tasks.len() {
+                let name = names.get(i).unwrap_or(&"?");
+                let mode = modes.get(i).unwrap_or(&"?");
+                let window = windows.get(i).unwrap_or(&"-");
+                out.push_str(&format!(
+                    "{:<name_w$}  {:<mode_w$}  {}\n",
+                    name, mode, window,
                 ));
             }
             out.trim_end().to_string()

@@ -71,16 +71,34 @@ pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &
     Ok(())
 }
 
-pub fn create_task_window(_project: &str, _session: &str, _window: &str, _dir: &str) -> Result<()> {
-    todo!("Create a new tmux window in the branch session for a task")
+pub fn create_task_window(project: &str, session: &str, window: &str, dir: &str) -> Result<()> {
+    let status = tmux(project)
+        .args(["new-window", "-t", session, "-n", window, "-c", dir])
+        .status()
+        .context("Failed to run tmux new-window")?;
+    if !status.success() {
+        anyhow::bail!("tmux new-window failed for window '{window}' in session '{session}'");
+    }
+    Ok(())
 }
 
 pub fn send_keys(_project: &str, _session: &str, _window: &str, _keys: &str) -> Result<()> {
     todo!("Send keystrokes to a specific tmux window")
 }
 
-pub fn kill_window(_project: &str, _session: &str, _window: &str) -> Result<()> {
-    todo!("Kill a specific tmux window")
+pub fn kill_window(project: &str, session: &str, window: &str) -> Result<()> {
+    let target = format!("{session}:{window}");
+    let output = tmux(project)
+        .args(["kill-window", "-t", &target])
+        .output()
+        .context("Failed to run tmux kill-window")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stderr.contains("not found") {
+            anyhow::bail!("tmux kill-window failed: {stderr}");
+        }
+    }
+    Ok(())
 }
 
 /// Kill a tmux session. Idempotent — treats "session not found" as success.
@@ -127,8 +145,16 @@ pub fn list_sessions(project: &str) -> Result<Vec<String>> {
     Ok(stdout.lines().map(|s| s.to_string()).collect())
 }
 
-pub fn list_windows(_project: &str, _session: &str) -> Result<Vec<String>> {
-    todo!("List all windows in a tmux session")
+pub fn list_windows(project: &str, session: &str) -> Result<Vec<String>> {
+    let output = tmux(project)
+        .args(["list-windows", "-t", session, "-F", "#{window_name}"])
+        .output()
+        .context("Failed to run tmux list-windows")?;
+    if !output.status.success() {
+        return Ok(vec![]);
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(stdout.lines().map(|s| s.to_string()).collect())
 }
 
 pub fn snapshot_tmux(_project: &str) -> Result<Vec<crate::state::TmuxSessionSnapshot>> {

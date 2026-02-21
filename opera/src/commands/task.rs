@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+use crate::claude;
 use crate::socket::SocketResponse;
 use crate::state::{AppState, ClaudeMode, TaskState};
 use crate::tmux;
@@ -235,15 +236,132 @@ pub async fn handle_list(
 }
 
 pub async fn handle_claude_spawn(
-    _payload: &serde_json::Value,
-    _app_state: &Arc<Mutex<AppState>>,
+    payload: &serde_json::Value,
+    app_state: &Arc<Mutex<AppState>>,
 ) -> SocketResponse {
-    todo!("claude:spawn — send-keys claude code command into task window")
+    let project_name = match payload.get("project").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'project' in payload"),
+    };
+    let branch = match payload.get("branch").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'branch' in payload"),
+    };
+    let task = match payload.get("task").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'task' in payload"),
+    };
+
+    let mut app = app_state.lock().await;
+
+    // Validate project, branch, task exist
+    let project_config = match app.config.projects.get(&project_name) {
+        Some(cfg) => cfg.clone(),
+        None => return SocketResponse::error(format!("Project '{project_name}' not found in config")),
+    };
+
+    let project_state = match app.state.projects.get(&project_name) {
+        Some(ps) => ps,
+        None => return SocketResponse::error(format!("Project '{project_name}' not found in state")),
+    };
+
+    let branch_state = match project_state.branches.get(&branch) {
+        Some(bs) => bs,
+        None => return SocketResponse::error(format!("Branch '{branch}' not found in project '{project_name}'")),
+    };
+
+    if !branch_state.tasks.contains_key(&task) {
+        return SocketResponse::error(format!("Task '{task}' not found in branch '{branch}'"));
+    }
+
+    // Get worktree path
+    let worktree_path = branch_state.worktree_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| project_config.root.clone());
+
+    // Spawn claude
+    if let Err(e) = claude::spawn_claude(&project_name, &branch, &task, &worktree_path, &task, false) {
+        return SocketResponse::error(format!("Failed to spawn Claude: {e}"));
+    }
+
+    // Update task state
+    if let Some(ps) = app.state.projects.get_mut(&project_name) {
+        if let Some(bs) = ps.branches.get_mut(&branch) {
+            if let Some(ts) = bs.tasks.get_mut(&task) {
+                ts.mode = crate::state::ClaudeMode::Auto;
+            }
+        }
+    }
+
+    if let Err(e) = app.persist() {
+        return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    SocketResponse::success(serde_json::json!({
+        "project": project_name,
+        "branch": branch,
+        "task": task,
+        "status": "claude_spawned",
+    }))
 }
 
 pub async fn handle_claude_stop(
-    _payload: &serde_json::Value,
-    _app_state: &Arc<Mutex<AppState>>,
+    payload: &serde_json::Value,
+    app_state: &Arc<Mutex<AppState>>,
 ) -> SocketResponse {
-    todo!("claude:stop — send SIGINT to claude process in task window")
+    let project_name = match payload.get("project").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'project' in payload"),
+    };
+    let branch = match payload.get("branch").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'branch' in payload"),
+    };
+    let task = match payload.get("task").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'task' in payload"),
+    };
+
+    let mut app = app_state.lock().await;
+
+    // Validate project, branch, task exist
+    let project_state = match app.state.projects.get(&project_name) {
+        Some(ps) => ps,
+        None => return SocketResponse::error(format!("Project '{project_name}' not found in state")),
+    };
+
+    let branch_state = match project_state.branches.get(&branch) {
+        Some(bs) => bs,
+        None => return SocketResponse::error(format!("Branch '{branch}' not found")),
+    };
+
+    if !branch_state.tasks.contains_key(&task) {
+        return SocketResponse::error(format!("Task '{task}' not found in branch '{branch}'"));
+    }
+
+    // Stop claude
+    if let Err(e) = claude::stop_claude(&project_name, &branch, &task) {
+        return SocketResponse::error(format!("Failed to stop Claude: {e}"));
+    }
+
+    // Update task state back to Interactive
+    if let Some(ps) = app.state.projects.get_mut(&project_name) {
+        if let Some(bs) = ps.branches.get_mut(&branch) {
+            if let Some(ts) = bs.tasks.get_mut(&task) {
+                ts.mode = crate::state::ClaudeMode::Interactive;
+            }
+        }
+    }
+
+    if let Err(e) = app.persist() {
+        return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    SocketResponse::success(serde_json::json!({
+        "project": project_name,
+        "branch": branch,
+        "task": task,
+        "status": "claude_stopped",
+    }))
 }

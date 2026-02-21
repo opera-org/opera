@@ -82,8 +82,16 @@ pub fn create_task_window(project: &str, session: &str, window: &str, dir: &str)
     Ok(())
 }
 
-pub fn send_keys(_project: &str, _session: &str, _window: &str, _keys: &str) -> Result<()> {
-    todo!("Send keystrokes to a specific tmux window")
+pub fn send_keys(project: &str, session: &str, window: &str, keys: &str) -> Result<()> {
+    let target = format!("{session}:{window}");
+    let status = tmux(project)
+        .args(["send-keys", "-t", &target, keys, "Enter"])
+        .status()
+        .context("Failed to run tmux send-keys")?;
+    if !status.success() {
+        anyhow::bail!("tmux send-keys failed for target '{target}'");
+    }
+    Ok(())
 }
 
 pub fn kill_window(project: &str, session: &str, window: &str) -> Result<()> {

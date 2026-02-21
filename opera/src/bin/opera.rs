@@ -54,6 +54,8 @@ enum StaticCommand {
     Init,
     /// List all projects
     Ls,
+    /// Show system status dashboard
+    Status,
     /// Kill server, clear state, and restart fresh
     Reset,
     /// Enter AFK mode
@@ -146,6 +148,13 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
                 payload: serde_json::json!({}),
             };
             send_and_print("project:list", request).await
+        }
+        StaticCommand::Status => {
+            let request = SocketRequest {
+                command: "status:get".to_string(),
+                payload: serde_json::json!({}),
+            };
+            send_and_print("status:get", request).await
         }
         StaticCommand::Reset => {
             handle_reset()?;
@@ -734,6 +743,108 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                     name, mode, window,
                 ));
             }
+            out.trim_end().to_string()
+        }
+        "status:get" => {
+            let mut out = String::new();
+
+            // Server info
+            let pid = data["server"]["pid"].as_u64().unwrap_or(0);
+            let socket = data["server"]["socket"].as_str().unwrap_or("?");
+            out.push_str(&format!("Server: running (pid {pid}, socket {socket})\n"));
+
+            // AFK
+            let afk = data["afk"].as_bool().unwrap_or(false);
+            out.push_str(&format!("AFK: {}\n", if afk { "yes" } else { "no" }));
+
+            // Projects
+            let projects = match data["projects"].as_array() {
+                Some(arr) => arr,
+                None => return format!("{out}\nNo projects configured."),
+            };
+            if projects.is_empty() {
+                out.push_str("\nNo projects configured.");
+                return out;
+            }
+
+            let mut active = 0usize;
+            let mut stopped = 0usize;
+            for p in projects {
+                if p["status"].as_str() == Some("active") {
+                    active += 1;
+                } else {
+                    stopped += 1;
+                }
+            }
+            let total = projects.len();
+            let mut parts = Vec::new();
+            if active > 0 {
+                parts.push(format!("{active} active"));
+            }
+            if stopped > 0 {
+                parts.push(format!("{stopped} stopped"));
+            }
+            out.push_str(&format!(
+                "\nProjects: {} ({total} total)\n",
+                parts.join(", ")
+            ));
+
+            for p in projects {
+                let name = p["name"].as_str().unwrap_or("?");
+                let status = p["status"].as_str().unwrap_or("stopped");
+                let tmux_running = p["tmuxRunning"].as_bool().unwrap_or(false);
+                let tmux_label = if tmux_running {
+                    "tmux: running"
+                } else {
+                    "tmux: not running"
+                };
+                out.push_str(&format!("\n  {name} ({status}, {tmux_label})\n"));
+
+                let branches = match p["branches"].as_array() {
+                    Some(arr) => arr,
+                    None => continue,
+                };
+                if branches.is_empty() {
+                    continue;
+                }
+
+                // Compute column widths for alignment
+                let names: Vec<&str> = branches
+                    .iter()
+                    .filter_map(|b| b["name"].as_str())
+                    .collect();
+                let statuses: Vec<&str> = branches
+                    .iter()
+                    .filter_map(|b| b["status"].as_str())
+                    .collect();
+                let task_strs: Vec<String> = branches
+                    .iter()
+                    .map(|b| {
+                        let n = b["tasks"].as_u64().unwrap_or(0);
+                        if n == 1 {
+                            "1 task".to_string()
+                        } else {
+                            format!("{n} tasks")
+                        }
+                    })
+                    .collect();
+
+                let name_w = names.iter().map(|s| s.len()).max().unwrap_or(0);
+                let status_w = statuses.iter().map(|s| s.len()).max().unwrap_or(0);
+                let task_w = task_strs.iter().map(|s| s.len()).max().unwrap_or(0);
+
+                for (i, b) in branches.iter().enumerate() {
+                    let bname = names.get(i).unwrap_or(&"?");
+                    let bstatus = statuses.get(i).unwrap_or(&"?");
+                    let btasks = task_strs.get(i).map(|s| s.as_str()).unwrap_or("0 tasks");
+                    let wt = b["worktreePath"].as_str().unwrap_or("-");
+                    out.push_str(&format!(
+                        "    {:<name_w$}  {:<status_w$}  {:<task_w$}  {}\n",
+                        bname, bstatus, btasks, wt,
+                    ));
+                }
+            }
+
             out.trim_end().to_string()
         }
         // Fallback: pretty-printed JSON for unknown/future commands

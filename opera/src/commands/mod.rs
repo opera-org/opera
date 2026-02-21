@@ -2,6 +2,7 @@ pub mod afk;
 pub mod branch;
 pub mod config;
 pub mod project;
+pub mod status;
 pub mod task;
 
 use std::sync::Arc;
@@ -35,6 +36,9 @@ pub async fn dispatch(
         // Claude commands
         "claude:spawn" => task::handle_claude_spawn(&request.payload, app_state).await,
         "claude:stop" => task::handle_claude_stop(&request.payload, app_state).await,
+
+        // Status
+        "status:get" => status::handle_get(&request.payload, app_state).await,
 
         // AFK/ATK
         "afk:enter" => afk::handle_afk_enter(&request.payload, app_state).await,

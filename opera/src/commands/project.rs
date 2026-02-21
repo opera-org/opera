@@ -23,9 +23,30 @@ pub async fn handle_remove(
 
 pub async fn handle_list(
     _payload: &serde_json::Value,
-    _app_state: &Arc<Mutex<AppState>>,
+    app_state: &Arc<Mutex<AppState>>,
 ) -> SocketResponse {
-    todo!("project:list — return all projects with status")
+    let app = app_state.lock().await;
+
+    let projects: Vec<serde_json::Value> = app.config.projects.iter().map(|(name, cfg)| {
+        let state = app.state.projects.get(name);
+        let status = state
+            .map(|s| format!("{:?}", s.status).to_lowercase())
+            .unwrap_or_else(|| "stopped".to_string());
+        let branch_count = state.map(|s| s.branches.len()).unwrap_or(0);
+        let tmux_running = state.map(|s| s.tmux_socket.is_some()).unwrap_or(false)
+            && tmux::socket_exists(name);
+
+        serde_json::json!({
+            "name": name,
+            "root": cfg.root,
+            "defaultBranch": cfg.default_branch,
+            "status": status,
+            "branches": branch_count,
+            "tmuxRunning": tmux_running,
+        })
+    }).collect();
+
+    SocketResponse::success(serde_json::json!({ "projects": projects }))
 }
 
 pub async fn handle_start(

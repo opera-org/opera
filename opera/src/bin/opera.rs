@@ -140,7 +140,11 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
             not_implemented("init", "To add a project, edit ~/.config/opera/opera.json directly.")
         }
         StaticCommand::Ls => {
-            not_implemented("ls", "Use `opera <project> branch ls` to list branches in a project.")
+            let request = SocketRequest {
+                command: "project:list".to_string(),
+                payload: serde_json::json!({}),
+            };
+            send_and_print("project:list", request).await
         }
         StaticCommand::Afk => {
             not_implemented("afk", "")
@@ -542,6 +546,49 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                 out.push_str(&format!(
                     "{:<name_w$}  {:<status_w$}  {}\n",
                     name, status, wt,
+                ));
+            }
+            out.trim_end().to_string()
+        }
+        "project:list" => {
+            let projects = match data["projects"].as_array() {
+                Some(arr) => arr,
+                None => return "No projects configured.".to_string(),
+            };
+            if projects.is_empty() {
+                return "No projects configured.".to_string();
+            }
+
+            let names: Vec<&str> = projects.iter().filter_map(|p| p["name"].as_str()).collect();
+            let statuses: Vec<&str> = projects.iter().filter_map(|p| p["status"].as_str()).collect();
+            let branches: Vec<String> = projects
+                .iter()
+                .map(|p| p["branches"].as_u64().unwrap_or(0).to_string())
+                .collect();
+            let tmux_vals: Vec<&str> = projects
+                .iter()
+                .map(|p| if p["tmuxRunning"].as_bool().unwrap_or(false) { "yes" } else { "no" })
+                .collect();
+            let roots: Vec<&str> = projects.iter().filter_map(|p| p["root"].as_str()).collect();
+
+            let name_w = names.iter().map(|s| s.len()).max().unwrap_or(4).max(4);
+            let status_w = statuses.iter().map(|s| s.len()).max().unwrap_or(6).max(6);
+            let branch_w = branches.iter().map(|s| s.len()).max().unwrap_or(8).max(8);
+            let tmux_w = 4; // "TMUX" / "yes" / "no"
+
+            let mut out = format!(
+                "{:<name_w$}  {:<status_w$}  {:<branch_w$}  {:<tmux_w$}  ROOT\n",
+                "NAME", "STATUS", "BRANCHES", "TMUX",
+            );
+            for i in 0..projects.len() {
+                let name = names.get(i).unwrap_or(&"?");
+                let status = statuses.get(i).unwrap_or(&"?");
+                let branch = branches.get(i).map(|s| s.as_str()).unwrap_or("0");
+                let tmux = tmux_vals.get(i).unwrap_or(&"no");
+                let root = roots.get(i).unwrap_or(&"?");
+                out.push_str(&format!(
+                    "{:<name_w$}  {:<status_w$}  {:<branch_w$}  {:<tmux_w$}  {}\n",
+                    name, status, branch, tmux, root,
                 ));
             }
             out.trim_end().to_string()

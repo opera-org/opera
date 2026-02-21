@@ -313,6 +313,122 @@ async fn start_with_multiple_worktrees_persists_all_branches() {
     assert!(branches.contains_key("branch-b"));
 }
 
+// --- project:list tests ---
+
+#[tokio::test]
+async fn list_returns_all_config_projects() {
+    let tp = TestProject::new("list-all");
+    // Build a config with two projects
+    let mut projects = HashMap::new();
+    projects.insert(
+        "alpha".to_string(),
+        ProjectConfig {
+            root: tp.root_str().to_string(),
+            default_branch: "main".to_string(),
+            windows: vec![],
+            env_files: vec![],
+            setup_command: None,
+        },
+    );
+    projects.insert(
+        "beta".to_string(),
+        ProjectConfig {
+            root: tp.root_str().to_string(),
+            default_branch: "main".to_string(),
+            windows: vec![],
+            env_files: vec![],
+            setup_command: None,
+        },
+    );
+    let config = OperaConfig {
+        projects,
+        socket_dir: tp._temp_dir.path().to_string_lossy().to_string(),
+        telegram: None,
+        log_level: opera_lib::config::LogLevel::Info,
+    };
+    let app_state = tp.app_state(config);
+
+    let resp = opera_lib::commands::project::handle_list(&serde_json::json!({}), &app_state).await;
+    assert!(resp.ok, "expected ok response, got: {:?}", resp.error);
+
+    let data = resp.data.unwrap();
+    let project_list = data["projects"].as_array().unwrap();
+    assert_eq!(project_list.len(), 2);
+
+    let names: Vec<&str> = project_list.iter().filter_map(|p| p["name"].as_str()).collect();
+    assert!(names.contains(&"alpha"), "expected 'alpha' in {names:?}");
+    assert!(names.contains(&"beta"), "expected 'beta' in {names:?}");
+}
+
+#[tokio::test]
+async fn list_shows_stopped_for_unstarted() {
+    let tp = TestProject::new("list-stopped");
+    let config = tp.config(vec![]);
+    let app_state = tp.app_state(config);
+
+    // Don't start the project — just list
+    let resp = opera_lib::commands::project::handle_list(&serde_json::json!({}), &app_state).await;
+    assert!(resp.ok);
+
+    let data = resp.data.unwrap();
+    let project_list = data["projects"].as_array().unwrap();
+    assert_eq!(project_list.len(), 1);
+
+    let p = &project_list[0];
+    assert_eq!(p["status"], "stopped");
+    assert_eq!(p["branches"], 0);
+    assert_eq!(p["tmuxRunning"], false);
+}
+
+#[tokio::test]
+async fn list_shows_running_status() {
+    let tp = TestProject::new("list-running");
+    let config = tp.config(vec!["editor".into()]);
+    let app_state = tp.app_state(config);
+
+    // Start the project first
+    let payload = serde_json::json!({ "project": tp.name });
+    let start_resp = opera_lib::commands::project::handle_start(&payload, &app_state).await;
+    assert!(start_resp.ok);
+
+    // Now list
+    let resp = opera_lib::commands::project::handle_list(&serde_json::json!({}), &app_state).await;
+    assert!(resp.ok);
+
+    let data = resp.data.unwrap();
+    let project_list = data["projects"].as_array().unwrap();
+    assert_eq!(project_list.len(), 1);
+
+    let p = &project_list[0];
+    assert_eq!(p["status"], "active");
+    assert_eq!(p["tmuxRunning"], true);
+    assert_eq!(p["branches"], 1); // just "main"
+}
+
+#[tokio::test]
+async fn list_returns_branch_count() {
+    let tp = TestProject::new("list-branches");
+    tp.add_worktree("feature-a");
+    tp.add_worktree("feature-b");
+
+    let config = tp.config(vec!["editor".into()]);
+    let app_state = tp.app_state(config);
+
+    // Start project (discovers worktrees)
+    let payload = serde_json::json!({ "project": tp.name });
+    let start_resp = opera_lib::commands::project::handle_start(&payload, &app_state).await;
+    assert!(start_resp.ok);
+
+    // List and check branch count
+    let resp = opera_lib::commands::project::handle_list(&serde_json::json!({}), &app_state).await;
+    assert!(resp.ok);
+
+    let data = resp.data.unwrap();
+    let project_list = data["projects"].as_array().unwrap();
+    let p = &project_list[0];
+    assert_eq!(p["branches"], 3); // main + feature-a + feature-b
+}
+
 // --- git::list_worktrees tests ---
 
 #[test]

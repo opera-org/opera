@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -287,7 +288,7 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                         command: "project:start".to_string(),
                         payload: serde_json::json!({ "project": project }),
                     };
-                    send_and_print("project:start", request).await
+                    send_and_attach("project:start", request).await
                 }
                 "remove" => {
                     let request = SocketRequest {
@@ -350,7 +351,7 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                                     "branch": branch,
                                 }),
                             };
-                            send_and_print("branch:start", request).await
+                            send_and_attach("branch:start", request).await
                         }
                         "remove" => {
                             let request = SocketRequest {
@@ -742,6 +743,45 @@ async fn send_and_print(command: &str, request: SocketRequest) -> Result<()> {
         let msg = response.error.as_deref().unwrap_or("Unknown server error");
         eprintln!("Server error: {msg}");
         std::process::exit(3);
+    }
+
+    Ok(())
+}
+
+/// Like send_and_print, but execs into tmux attach after a successful response.
+async fn send_and_attach(command: &str, request: SocketRequest) -> Result<()> {
+    let path = socket_path().map_err(|e| {
+        eprintln!("Config error: {e:#}");
+        e
+    })?;
+
+    ensure_server_running(&path)?;
+
+    let response = send_command(&path, &request).await.map_err(|e| {
+        eprintln!("Connection to opera-server lost.");
+        e
+    })?;
+
+    if !response.ok {
+        let msg = response.error.as_deref().unwrap_or("Unknown server error");
+        eprintln!("Server error: {msg}");
+        std::process::exit(3);
+    }
+
+    if let Some(data) = &response.data {
+        println!("{}", format_response(command, data));
+
+        if let Some(attach_cmd) = data["attach"].as_str() {
+            let parts: Vec<&str> = attach_cmd.split_whitespace().collect();
+            if parts.len() >= 2 {
+                let err = std::process::Command::new(parts[0])
+                    .args(&parts[1..])
+                    .exec();
+                // exec() only returns on error
+                eprintln!("Failed to attach: {err}");
+                std::process::exit(4);
+            }
+        }
     }
 
     Ok(())

@@ -62,6 +62,11 @@ enum StaticCommand {
     Afk,
     /// Return from AFK mode
     Atk,
+    /// Generate shell completions
+    Completions {
+        /// Shell type: bash or zsh
+        shell: String,
+    },
     /// Project management
     Project {
         #[command(subcommand)]
@@ -93,6 +98,12 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Early intercept: `opera __complete <subcmd> [args...]`
+    if raw_args.first().map(|s| s.as_str()) == Some("__complete") {
+        opera_lib::completions::handle_complete(&raw_args[1..]);
+        return Ok(());
+    }
 
     // Try static parsing first
     match Cli::try_parse() {
@@ -165,6 +176,14 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
         }
         StaticCommand::Atk => {
             not_implemented("atk", "")
+        }
+        StaticCommand::Completions { shell } => {
+            match shell.as_str() {
+                "zsh" => print!("{}", opera_lib::completions::ZSH_SCRIPT),
+                "bash" => print!("{}", opera_lib::completions::BASH_SCRIPT),
+                other => anyhow::bail!("Unknown shell '{other}'. Supported: bash, zsh"),
+            }
+            Ok(())
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {

@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use std::process::Command;
 
+use crate::config::WindowEntry;
+
 /// Build a `tmux` command targeting the per-project socket (`-L opera-<project>`).
 ///
 /// Clears `TMUX` and `TMUX_SOCKET` so the new `-L` server starts with a clean
@@ -35,7 +37,7 @@ pub fn session_exists(project: &str, session: &str) -> bool {
 
 /// Create a tmux session for a branch with configured windows.
 /// If this is the first session, it also starts the tmux server for the project socket.
-pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &[String]) -> Result<()> {
+pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &[WindowEntry]) -> Result<()> {
     if windows.is_empty() {
         // No configured windows — just create the session with a default shell
         let status = tmux(project)
@@ -48,23 +50,34 @@ pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &
         return Ok(());
     }
 
+    let first = &windows[0];
     // Create the session with the first window named
     let status = tmux(project)
-        .args(["new-session", "-d", "-s", session, "-n", &windows[0], "-c", dir])
+        .args(["new-session", "-d", "-s", session, "-n", first.name(), "-c", dir])
         .status()
         .context("Failed to run tmux new-session")?;
     if !status.success() {
         anyhow::bail!("tmux new-session failed for session '{session}'");
     }
 
+    // Send command for first window if configured
+    if let Some(cmd) = first.command() {
+        send_keys(project, session, first.name(), cmd)?;
+    }
+
     // Create remaining configured windows
     for window in &windows[1..] {
+        let name = window.name();
         let s = tmux(project)
-            .args(["new-window", "-t", session, "-n", window, "-c", dir])
+            .args(["new-window", "-t", session, "-n", name, "-c", dir])
             .status()
             .context("Failed to run tmux new-window")?;
         if !s.success() {
-            anyhow::bail!("tmux new-window failed for window '{window}' in session '{session}'");
+            anyhow::bail!("tmux new-window failed for window '{name}' in session '{session}'");
+        }
+
+        if let Some(cmd) = window.command() {
+            send_keys(project, session, name, cmd)?;
         }
     }
 

@@ -48,10 +48,9 @@ pub async fn handle_init(
         .and_then(|v| v.as_str())
         .unwrap_or("main")
         .to_string();
-    let windows: Vec<String> = payload.get("windows")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_else(|| vec!["editor".to_string()]);
+    let windows: Vec<crate::config::WindowEntry> = payload.get("windows")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_else(|| vec![crate::config::WindowEntry::Simple("editor".to_string())]);
     let env_files: Vec<String> = payload.get("envFiles")
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())

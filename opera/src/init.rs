@@ -2,13 +2,13 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::config::{self, LogLevel, OperaConfig, ProjectConfig};
+use crate::config::{self, LogLevel, OperaConfig, ProjectConfig, WindowConfig, WindowEntry};
 
 pub struct ProjectAnswers {
     pub name: String,
     pub root: String,
     pub default_branch: String,
-    pub windows: Vec<String>,
+    pub windows: Vec<WindowEntry>,
     pub env_files: Vec<String>,
 }
 
@@ -57,9 +57,15 @@ pub fn run_init_wizard() -> Result<()> {
     println!("Project '{}' configured:", answers.name);
     println!("  Root:           {}", answers.root);
     println!("  Default branch: {}", answers.default_branch);
+    let window_display: Vec<String> = answers.windows.iter().map(|w| {
+        match w.command() {
+            Some(cmd) => format!("{} ({})", w.name(), cmd),
+            None => w.name().to_string(),
+        }
+    }).collect();
     println!(
         "  Windows:        {}",
-        answers.windows.join(", ")
+        window_display.join(", ")
     );
     if !answers.env_files.is_empty() {
         println!("  Env files:      {}", answers.env_files.join(", "));
@@ -147,11 +153,30 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
         .interact_text()
         .context("Prompt cancelled")?;
 
-    let windows: Vec<String> = windows_input
+    let window_names: Vec<String> = windows_input
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+
+    let mut windows: Vec<WindowEntry> = Vec::new();
+    for name in &window_names {
+        let cmd: String = dialoguer::Input::new()
+            .with_prompt(format!("Command for '{}' (optional, Enter to skip)", name))
+            .default(String::new())
+            .allow_empty(true)
+            .interact_text()
+            .context("Prompt cancelled")?;
+
+        if cmd.trim().is_empty() {
+            windows.push(WindowEntry::Simple(name.clone()));
+        } else {
+            windows.push(WindowEntry::Config(WindowConfig {
+                name: name.clone(),
+                command: Some(cmd.trim().to_string()),
+            }));
+        }
+    }
 
     let env_input: String = dialoguer::Input::new()
         .with_prompt("Env files (comma-separated, optional)")

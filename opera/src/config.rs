@@ -4,6 +4,48 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowConfig {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WindowEntry {
+    Simple(String),
+    Config(WindowConfig),
+}
+
+impl From<String> for WindowEntry {
+    fn from(s: String) -> Self {
+        WindowEntry::Simple(s)
+    }
+}
+
+impl From<&str> for WindowEntry {
+    fn from(s: &str) -> Self {
+        WindowEntry::Simple(s.to_string())
+    }
+}
+
+impl WindowEntry {
+    pub fn name(&self) -> &str {
+        match self {
+            WindowEntry::Simple(s) => s,
+            WindowEntry::Config(c) => &c.name,
+        }
+    }
+
+    pub fn command(&self) -> Option<&str> {
+        match self {
+            WindowEntry::Simple(_) => None,
+            WindowEntry::Config(c) => c.command.as_deref(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperaConfig {
     pub projects: HashMap<String, ProjectConfig>,
@@ -27,7 +69,7 @@ pub struct ProjectConfig {
     pub default_branch: String,
 
     #[serde(default = "default_windows")]
-    pub windows: Vec<String>,
+    pub windows: Vec<WindowEntry>,
 
     #[serde(default)]
     pub env_files: Vec<String>,
@@ -66,8 +108,8 @@ fn default_default_branch() -> String {
     "main".to_string()
 }
 
-fn default_windows() -> Vec<String> {
-    vec!["editor".to_string()]
+fn default_windows() -> Vec<WindowEntry> {
+    vec![WindowEntry::Simple("editor".to_string())]
 }
 
 fn default_log_level() -> LogLevel {
@@ -137,7 +179,7 @@ pub fn validate_config(config: &OperaConfig) -> Result<()> {
 
         // Validate windows are non-empty strings
         for window in &project.windows {
-            if window.trim().is_empty() {
+            if window.name().trim().is_empty() {
                 anyhow::bail!("Project '{name}' has an empty window name");
             }
         }

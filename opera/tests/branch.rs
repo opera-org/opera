@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use opera_lib::config::{OperaConfig, ProjectConfig};
+use opera_lib::config::{OperaConfig, ProjectConfig, WindowEntry};
 use opera_lib::state::{AppState, OperaState};
 use opera_lib::{git, tmux};
 
@@ -58,11 +58,11 @@ impl TestProject {
         self.root_dir.to_str().unwrap()
     }
 
-    fn config(&self, windows: Vec<String>) -> OperaConfig {
+    fn config(&self, windows: Vec<WindowEntry>) -> OperaConfig {
         self.config_with_env(windows, vec![])
     }
 
-    fn config_with_env(&self, windows: Vec<String>, env_files: Vec<String>) -> OperaConfig {
+    fn config_with_env(&self, windows: Vec<WindowEntry>, env_files: Vec<String>) -> OperaConfig {
         let mut projects = HashMap::new();
         projects.insert(
             self.name.clone(),

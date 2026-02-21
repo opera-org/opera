@@ -5,6 +5,7 @@ use crate::tmux;
 
 pub fn spawn_claude(
     project: &str,
+    branch: &str,
     session: &str,
     window: &str,
     worktree_path: &str,
@@ -12,7 +13,7 @@ pub fn spawn_claude(
     _auto_mode: bool,
 ) -> Result<()> {
     // Write hooks config first so Claude picks it up on start
-    write_hooks_config(worktree_path, project, session, task_name)?;
+    write_hooks_config(worktree_path, project, branch, task_name)?;
 
     // Spawn claude via send-keys
     let claude_cmd = "claude --dangerously-skip-permissions";
@@ -44,18 +45,23 @@ pub fn write_hooks_config(
     std::fs::create_dir_all(&hooks_dir)
         .with_context(|| format!("Failed to create .claude dir at {}", hooks_dir.display()))?;
 
+    let hook_command = format!(
+        "opera notify --project {} --branch {} --task {}",
+        project, branch, task
+    );
+    let hook_entry = serde_json::json!([{
+        "matcher": "",
+        "hooks": [{
+            "type": "command",
+            "command": hook_command
+        }]
+    }]);
+
     let hooks_config = serde_json::json!({
         "hooks": {
-            "Stop": [{
-                "matcher": "",
-                "hooks": [{
-                    "type": "command",
-                    "command": format!(
-                        "opera-hook-notify complete {} {} {}",
-                        project, branch, task
-                    )
-                }]
-            }]
+            "Stop": hook_entry,
+            "Notification": hook_entry,
+            "SubagentStop": hook_entry,
         }
     });
 

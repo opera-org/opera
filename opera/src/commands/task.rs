@@ -284,7 +284,7 @@ pub async fn handle_claude_spawn(
 
     // Spawn claude
     let session = tmux::session_name(&project_name, &branch);
-    if let Err(e) = claude::spawn_claude(&project_name, &session, &task, &worktree_path, &task, false) {
+    if let Err(e) = claude::spawn_claude(&project_name, &branch, &session, &task, &worktree_path, &task, false) {
         return SocketResponse::error(format!("Failed to spawn Claude: {e}"));
     }
 

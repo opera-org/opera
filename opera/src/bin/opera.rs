@@ -68,6 +68,15 @@ enum StaticCommand {
         /// Shell type: bash or zsh
         shell: String,
     },
+    /// Handle Claude Code hook notifications
+    Notify {
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long)]
+        task: Option<String>,
+    },
     /// Project management
     Project {
         #[command(subcommand)]
@@ -185,6 +194,9 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
                 other => anyhow::bail!("Unknown shell '{other}'. Supported: bash, zsh"),
             }
             Ok(())
+        }
+        StaticCommand::Notify { project, branch, task } => {
+            opera_lib::notify::run_notify(project, branch, task)
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {

@@ -201,32 +201,36 @@ fn handle_reset() -> Result<()> {
     let socket_path = socket_dir.join("opera.sock");
     let state_path = socket_dir.join("state.json");
 
-    // 1. Kill opera-server if running
-    if socket_path.exists() {
-        eprintln!("Killing opera-server...");
-        // Send a connect then drop — server will notice. But just pkill to be sure.
-        let _ = std::process::Command::new("pkill")
-            .args(["-f", "opera-server"])
-            .status();
-        // Give it a moment to die
-        std::thread::sleep(std::time::Duration::from_millis(300));
+    // 1. Kill all per-project tmux servers
+    for project_name in cfg.projects.keys() {
+        if opera_lib::tmux::socket_exists(project_name) {
+            eprintln!("Killing tmux server for project '{project_name}'...");
+            let _ = opera_lib::tmux::kill_project(project_name);
+        }
     }
 
-    // 2. Remove socket file
+    // 2. Kill opera-server if running
+    eprintln!("Killing opera-server...");
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", "opera-server"])
+        .status();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    // 3. Remove socket file
     if socket_path.exists() {
         std::fs::remove_file(&socket_path)
             .with_context(|| format!("Failed to remove {}", socket_path.display()))?;
         eprintln!("Removed {}", socket_path.display());
     }
 
-    // 3. Remove state file
+    // 4. Remove state file
     if state_path.exists() {
         std::fs::remove_file(&state_path)
             .with_context(|| format!("Failed to remove {}", state_path.display()))?;
         eprintln!("Removed {}", state_path.display());
     }
 
-    // 4. Restart server
+    // 5. Restart server
     ensure_server_running(&socket_path)?;
     eprintln!("opera-server restarted.");
 

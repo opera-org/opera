@@ -56,7 +56,7 @@ pub async fn handle_create(
         Some(p) => p,
         None => return SocketResponse::error("Cannot determine parent directory of project root"),
     };
-    let worktree_path = parent.join(format!("{}-{}", project_name, branch));
+    let worktree_path = parent.join(format!("{}-{}", project_name, branch.replace('/', "-")));
     let worktree_str = worktree_path.to_string_lossy().to_string();
 
     // Create git worktree

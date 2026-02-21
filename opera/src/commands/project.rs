@@ -207,6 +207,9 @@ pub async fn handle_start(
     let default_branch = &project_config.default_branch;
     let windows = &project_config.windows;
 
+    // Discover existing git worktrees (needed for both paths to populate state)
+    let worktrees = git::list_worktrees(root_dir).unwrap_or_default();
+
     // Check if tmux socket already exists for this project
     let (status, branches) = if tmux::socket_exists(&project_name) {
         // Already running — just update state
@@ -217,19 +220,14 @@ pub async fn handle_start(
             .iter()
             .map(|s| s.strip_prefix(&prefix).unwrap_or(s).to_string())
             .collect();
-        update_project_state(&mut app, &project_name, root_dir, &branch_names);
+        update_project_state(&mut app, &project_name, root_dir, &branch_names, &worktrees);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
         ("already_running", branch_names)
     } else {
-        // Discover existing git worktrees
-        let worktrees = match git::list_worktrees(root_dir) {
-            Ok(wt) => wt,
-            Err(e) => {
-                return SocketResponse::error(format!("Failed to list worktrees: {e}"));
-            }
-        };
+        // Skip branches already merged into default
+        let merged = git::list_merged_branches(root_dir, default_branch).unwrap_or_default();
 
         // Create the main/default branch session first (this starts the tmux server)
         let default_session = tmux::session_name(&project_name, default_branch);
@@ -244,6 +242,10 @@ pub async fn handle_start(
             if wt.branch == *default_branch {
                 continue;
             }
+            if merged.contains(&wt.branch) {
+                eprintln!("Skipping merged branch '{}' (run prune to clean up)", wt.branch);
+                continue;
+            }
             let dir = wt.path.to_string_lossy();
             let session = tmux::session_name(&project_name, &wt.branch);
             if let Err(e) = tmux::create_branch_session(&project_name, &session, &dir, windows) {
@@ -254,7 +256,7 @@ pub async fn handle_start(
         }
 
         // Update state
-        update_project_state(&mut app, &project_name, root_dir, &branches_created);
+        update_project_state(&mut app, &project_name, root_dir, &branches_created, &worktrees);
         if let Err(e) = app.persist() {
             return SocketResponse::error(format!("Failed to persist state: {e}"));
         }
@@ -274,6 +276,7 @@ fn update_project_state(
     project_name: &str,
     root_dir: &str,
     sessions: &[String],
+    worktrees: &[git::WorktreeInfo],
 ) {
     let project = app
         .state
@@ -291,16 +294,27 @@ fn update_project_state(
     project.tmux_socket = Some(format!("opera-{project_name}"));
 
     for branch in sessions {
-        let session = tmux::session_name(project_name, &branch);
+        let session = tmux::session_name(project_name, branch);
+        let wt_path = worktrees
+            .iter()
+            .find(|wt| wt.branch == *branch)
+            .map(|wt| wt.path.clone());
         project
             .branches
             .entry(branch.clone())
             .or_insert_with(|| BranchState {
                 name: branch.clone(),
-                worktree_path: None,
-                tmux_session: Some(session),
+                worktree_path: wt_path.clone(),
+                tmux_session: Some(session.clone()),
                 tasks: HashMap::new(),
                 status: BranchStatus::Active,
             });
+        // Always refresh worktree_path and tmux_session from reality
+        if let Some(bs) = project.branches.get_mut(branch) {
+            if bs.worktree_path.is_none() {
+                bs.worktree_path = wt_path;
+            }
+            bs.tmux_session = Some(session);
+        }
     }
 }

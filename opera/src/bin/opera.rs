@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use opera_lib::config;
@@ -682,6 +682,40 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
 // Transport
 // ---------------------------------------------------------------------------
 
+/// Ensure the opera-server is running. If the socket is not connectable,
+/// spawn opera-server as a detached background process and wait for it.
+fn ensure_server_running(socket_path: &Path) -> Result<()> {
+    // Quick check: try connecting
+    if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
+        return Ok(());
+    }
+
+    eprintln!("Starting opera-server...");
+
+    // Find the server binary next to our own executable
+    let server_bin = std::env::current_exe()?
+        .parent()
+        .context("No parent dir for executable")?
+        .join("opera-server");
+
+    std::process::Command::new(&server_bin)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .with_context(|| format!("Failed to start opera-server at {}", server_bin.display()))?;
+
+    // Poll until server is ready (max ~3s)
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
+            return Ok(());
+        }
+    }
+
+    anyhow::bail!("opera-server started but socket not ready after 3s")
+}
+
 fn socket_path() -> Result<PathBuf> {
     let cfg = config::load_config().context("Failed to load config")?;
     Ok(PathBuf::from(&cfg.socket_dir).join("opera.sock"))
@@ -693,9 +727,10 @@ async fn send_and_print(command: &str, request: SocketRequest) -> Result<()> {
         e
     })?;
 
+    ensure_server_running(&path)?;
+
     let response = send_command(&path, &request).await.map_err(|e| {
-        eprintln!("Could not connect to opera-server. Is it running?");
-        eprintln!("  Start it with: opera-server");
+        eprintln!("Connection to opera-server lost.");
         e
     })?;
 

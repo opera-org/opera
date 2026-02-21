@@ -11,7 +11,7 @@ const AFTER_HELP: &str = "\
 
   \x1b[1mProject-level:\x1b[0m
     opera <project> start              Start a project (tmux sessions for all branches)
-    opera <project> remove             Remove a project                    [coming soon]
+    opera <project> remove             Remove a project
 
   \x1b[1mBranch-level:\x1b[0m
     opera <project> branch <name>      Create a new branch (worktree + tmux session)
@@ -154,16 +154,16 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {
-                not_implemented("project init", "To add a project, edit ~/.config/opera/opera.json directly.")
+                not_implemented("project init", "To add a project, edit ~/.config/opera/opera.json or use the API directly.")
             }
             ProjectAction::Remove { name } => {
-                not_implemented(
-                    &format!("project remove {name}"),
-                    "To remove a project, edit ~/.config/opera/opera.json and delete the entry.",
-                )
+                let request = SocketRequest {
+                    command: "project:remove".to_string(),
+                    payload: serde_json::json!({ "project": name }),
+                };
+                send_and_print("project:remove", request).await
             }
-        },
-    }
+        },    }
 }
 
 // ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ fn print_project_help(project: &str) {
     println!();
     println!("Commands:");
     println!("  start              Start the project (tmux sessions for all branches)");
-    println!("  remove             Remove the project                       [coming soon]");
+    println!("  remove             Remove the project");
     println!("  branch <name>      Create a new branch");
     println!("  branch ls          List branches");
     println!("  <branch> start     Get attach info for a branch");
@@ -253,7 +253,7 @@ fn extract_flags(raw: &[String]) -> (Vec<String>, bool) {
 ///
 /// Patterns:
 ///   opera <project> start                    -> project:start
-///   opera <project> remove                   -> project:remove  [coming soon]
+///   opera <project> remove                   -> project:remove
 ///   opera <project> branch <name>            -> branch:create
 ///   opera <project> branch ls                -> branch:list
 ///   opera <project> <branch> start           -> branch:start
@@ -290,10 +290,11 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                     send_and_print("project:start", request).await
                 }
                 "remove" => {
-                    not_implemented(
-                        &format!("{project} remove"),
-                        "To remove a project, edit ~/.config/opera/opera.json and delete the entry.",
-                    )
+                    let request = SocketRequest {
+                        command: "project:remove".to_string(),
+                        payload: serde_json::json!({ "project": project }),
+                    };
+                    send_and_print("project:remove", request).await
                 }
                 "branch" => {
                     // opera <project> branch (no further args)
@@ -307,8 +308,7 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                 }
             }
         }
-        3 => {
-            let project = &args[0];
+        3 => {            let project = &args[0];
             match args[1].as_str() {
                 "branch" => {
                     if is_help_flag(&args[2]) {
@@ -549,6 +549,10 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                 ));
             }
             out.trim_end().to_string()
+        }
+        "project:remove" => {
+            let project = data["project"].as_str().unwrap_or("?");
+            format!("Removed project '{project}'")
         }
         "project:list" => {
             let projects = match data["projects"].as_array() {

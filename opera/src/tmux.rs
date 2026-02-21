@@ -101,10 +101,20 @@ pub fn kill_session(project: &str, session: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn kill_project(_project: &str) -> Result<()> {
-    todo!("Kill all sessions and the tmux server for a project")
+pub fn kill_project(project: &str) -> Result<()> {
+    let output = tmux(project)
+        .args(["kill-server"])
+        .output()
+        .context("Failed to run tmux kill-server")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Treat "no server running" as success (idempotent)
+        if !stderr.contains("no server running") && !stderr.contains("error connecting") {
+            anyhow::bail!("tmux kill-server failed: {stderr}");
+        }
+    }
+    Ok(())
 }
-
 pub fn list_sessions(project: &str) -> Result<Vec<String>> {
     let output = tmux(project)
         .args(["list-sessions", "-F", "#{session_name}"])

@@ -151,3 +151,20 @@ pub fn reload_config() -> Result<OperaConfig> {
     validate_config(&config)?;
     Ok(config)
 }
+
+pub fn write_config(config: &OperaConfig) -> Result<()> {
+    let path = config_path()?;
+
+    // Ensure parent directory exists
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create config dir {}", parent.display()))?;
+    }
+
+    let json = serde_json::to_string_pretty(config)
+        .context("Failed to serialize config")?;
+    std::fs::write(&path, json)
+        .with_context(|| format!("Failed to write config to {}", path.display()))?;
+
+    Ok(())
+}

@@ -8,17 +8,151 @@ use crate::state::{AppState, BranchState, BranchStatus, ProjectState, ProjectSta
 use crate::tmux;
 
 pub async fn handle_init(
-    _payload: &serde_json::Value,
-    _app_state: &Arc<Mutex<AppState>>,
+    payload: &serde_json::Value,
+    app_state: &Arc<Mutex<AppState>>,
 ) -> SocketResponse {
-    todo!("project:init — register project in config and state")
+    let project_name = match payload.get("project").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'project' in payload"),
+    };
+    let root = match payload.get("root").and_then(|v| v.as_str()) {
+        Some(r) => r.to_string(),
+        None => return SocketResponse::error("Missing 'root' in payload"),
+    };
+
+    // Validate project name (alphanumeric, hyphens, underscores)
+    if project_name.is_empty()
+        || !project_name.chars().next().unwrap().is_alphanumeric()
+        || !project_name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    {
+        return SocketResponse::error(format!(
+            "Invalid project name '{project_name}': must start with alphanumeric and contain only alphanumeric, hyphens, underscores"
+        ));
+    }
+
+    // Validate root directory exists
+    let root_expanded = crate::config::expand_tilde(&root);
+    if !std::path::Path::new(&root_expanded).exists() {
+        return SocketResponse::error(format!("Root directory does not exist: {root}"));
+    }
+
+    let mut app = app_state.lock().await;
+
+    // Check project doesn't already exist
+    if app.config.projects.contains_key(&project_name) {
+        return SocketResponse::error(format!("Project '{project_name}' already exists in config"));
+    }
+
+    // Optional fields
+    let default_branch = payload.get("defaultBranch")
+        .and_then(|v| v.as_str())
+        .unwrap_or("main")
+        .to_string();
+    let windows: Vec<String> = payload.get("windows")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_else(|| vec!["editor".to_string()]);
+    let env_files: Vec<String> = payload.get("envFiles")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+
+    // Create project config
+    let project_config = crate::config::ProjectConfig {
+        root: root_expanded.clone(),
+        default_branch: default_branch.clone(),
+        windows,
+        env_files,
+        setup_command: None,
+    };
+
+    // Insert into config
+    app.config.projects.insert(project_name.clone(), project_config);
+
+    // Insert into state
+    app.state.projects.insert(
+        project_name.clone(),
+        ProjectState {
+            name: project_name.clone(),
+            root_dir: root_expanded.clone().into(),
+            tmux_socket: None,
+            branches: HashMap::new(),
+            status: ProjectStatus::Stopped,
+        },
+    );
+
+    // Write config to disk
+    if let Err(e) = crate::config::write_config(&app.config) {
+        return SocketResponse::error(format!("Failed to write config: {e}"));
+    }
+
+    // Persist state
+    if let Err(e) = app.persist() {
+        return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    SocketResponse::success(serde_json::json!({
+        "project": project_name,
+        "root": root_expanded,
+        "status": "initialized",
+    }))
 }
 
 pub async fn handle_remove(
-    _payload: &serde_json::Value,
-    _app_state: &Arc<Mutex<AppState>>,
+    payload: &serde_json::Value,
+    app_state: &Arc<Mutex<AppState>>,
 ) -> SocketResponse {
-    todo!("project:remove — tear down tmux socket, clean up state")
+    let project_name = match payload.get("project").and_then(|v| v.as_str()) {
+        Some(name) => name.to_string(),
+        None => return SocketResponse::error("Missing 'project' in payload"),
+    };
+
+    let mut app = app_state.lock().await;
+
+    // Validate project exists in config
+    let project_config = match app.config.projects.get(&project_name) {
+        Some(cfg) => cfg.clone(),
+        None => return SocketResponse::error(format!("Project '{project_name}' not found in config")),
+    };
+
+    // Kill tmux server for this project (idempotent)
+    if let Err(e) = tmux::kill_project(&project_name) {
+        eprintln!("Warning: failed to kill tmux for project '{project_name}': {e}");
+    }
+
+    // Remove worktrees (except main/default branch)
+    if let Some(project_state) = app.state.projects.get(&project_name) {
+        for (branch_name, branch_state) in &project_state.branches {
+            if *branch_name == project_config.default_branch {
+                continue;
+            }
+            if let Some(ref wt_path) = branch_state.worktree_path {
+                let wt_str = wt_path.to_string_lossy().to_string();
+                if let Err(e) = git::remove_worktree(&project_config.root, &wt_str, true) {
+                    eprintln!("Warning: failed to remove worktree for branch '{branch_name}': {e}");
+                }
+            }
+        }
+    }
+
+    // Remove from config and state
+    app.config.projects.remove(&project_name);
+    app.state.projects.remove(&project_name);
+
+    // Write config to disk
+    if let Err(e) = crate::config::write_config(&app.config) {
+        return SocketResponse::error(format!("Failed to write config: {e}"));
+    }
+
+    // Persist state
+    if let Err(e) = app.persist() {
+        return SocketResponse::error(format!("Failed to persist state: {e}"));
+    }
+
+    SocketResponse::success(serde_json::json!({
+        "project": project_name,
+        "status": "removed",
+    }))
 }
 
 pub async fn handle_list(

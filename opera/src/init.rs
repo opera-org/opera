@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::config::{self, LogLevel, OperaConfig, ProjectConfig, WindowConfig, WindowEntry};
+use crate::config::{self, ClaudePermissions, LogLevel, OperaConfig, ProjectConfig, WindowConfig, WindowEntry};
 
 pub struct ProjectAnswers {
     pub name: String,
@@ -10,6 +10,7 @@ pub struct ProjectAnswers {
     pub default_branch: String,
     pub windows: Vec<WindowEntry>,
     pub env_files: Vec<String>,
+    pub claude_mode: ClaudePermissions,
 }
 
 /// `opera init` — first-time setup. Writes opera.json directly.
@@ -34,6 +35,7 @@ pub fn run_init_wizard() -> Result<()> {
             windows: answers.windows.clone(),
             env_files: answers.env_files.clone(),
             setup_command: None,
+            claude_mode: answers.claude_mode,
         },
     );
 
@@ -53,27 +55,7 @@ pub fn run_init_wizard() -> Result<()> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("Failed to create data dir {}", data_dir.display()))?;
 
-    println!("\nConfig written to {}\n", config_path.display());
-    println!("Project '{}' configured:", answers.name);
-    println!("  Root:           {}", answers.root);
-    println!("  Default branch: {}", answers.default_branch);
-    let window_display: Vec<String> = answers.windows.iter().map(|w| {
-        match w.command() {
-            Some(cmd) => format!("{} ({})", w.name(), cmd),
-            None => w.name().to_string(),
-        }
-    }).collect();
-    println!(
-        "  Windows:        {}",
-        window_display.join(", ")
-    );
-    if !answers.env_files.is_empty() {
-        println!("  Env files:      {}", answers.env_files.join(", "));
-    }
-    println!();
-    println!("Next steps:");
-    println!("  opera {} start         Start the project", answers.name);
-    println!("  opera project init        Add another project");
+    print_summary(&answers, &config_path);
 
     Ok(())
 }
@@ -84,10 +66,53 @@ pub fn run_project_init_wizard() -> Result<ProjectAnswers> {
     prompt_project_details()
 }
 
+fn section_header(title: &str) {
+    println!();
+    println!("\x1b[1m── {} {}\x1b[0m", title, "─".repeat(48 - title.len()));
+}
+
+fn print_summary(answers: &ProjectAnswers, config_path: &Path) {
+    let window_display: Vec<String> = answers.windows.iter().map(|w| {
+        match w.command() {
+            Some(cmd) => format!("{} ({})", w.name(), cmd),
+            None => w.name().to_string(),
+        }
+    }).collect();
+
+    println!();
+    println!("\x1b[1;32m+\x1b[0m Config written to {}", config_path.display());
+    println!();
+    println!("  \x1b[1mProject:\x1b[0m        {}", answers.name);
+    println!("  \x1b[1mRoot:\x1b[0m           {}", answers.root);
+    println!("  \x1b[1mDefault branch:\x1b[0m {}", answers.default_branch);
+    println!("  \x1b[1mWindows:\x1b[0m        {}", window_display.join(", "));
+    if !answers.env_files.is_empty() {
+        println!("  \x1b[1mEnv files:\x1b[0m      {}", answers.env_files.join(", "));
+    }
+    println!("  \x1b[1mClaude mode:\x1b[0m    {}", match answers.claude_mode {
+        ClaudePermissions::Auto => "auto (--dangerously-skip-permissions)",
+        ClaudePermissions::Interactive => "interactive",
+    });
+    println!();
+    println!("  Next steps:");
+    println!("    \x1b[36mopera {} start\x1b[0m       Start the project", answers.name);
+    println!("    \x1b[36mopera project init\x1b[0m      Add another project");
+}
+
+const DEFAULT_WINDOW_NAMES: &[&str] = &["claude", "editor", "shell"];
+
 fn prompt_project_details() -> Result<ProjectAnswers> {
+    // ── Project ──
+    section_header("Project");
+
     let default_root = detect_default_root();
+    println!("  The project root is the top-level directory of your git repo.");
+    println!("  Detected: \x1b[36m{}\x1b[0m", default_root);
+    println!("  Press Enter to use this path, or type a different absolute path.");
+    println!();
+
     let root: String = dialoguer::Input::new()
-        .with_prompt("Project root directory")
+        .with_prompt("  Project root")
         .default(default_root.clone())
         .validate_with(|input: &String| -> Result<(), String> {
             let path = Path::new(input);
@@ -104,7 +129,7 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
 
     let default_name = slugify_dir_name(&root);
     let name: String = dialoguer::Input::new()
-        .with_prompt("Project name")
+        .with_prompt("  Project name")
         .default(default_name)
         .validate_with(|input: &String| -> Result<(), String> {
             if input.is_empty() {
@@ -129,7 +154,7 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
 
     let default_branch_name = detect_default_branch(&root);
     let default_branch: String = dialoguer::Input::new()
-        .with_prompt("Default branch")
+        .with_prompt("  Default branch")
         .default(default_branch_name)
         .validate_with(|input: &String| -> Result<(), String> {
             if input.trim().is_empty() {
@@ -140,46 +165,70 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
         .interact_text()
         .context("Prompt cancelled")?;
 
-    let windows_input: String = dialoguer::Input::new()
-        .with_prompt("tmux windows (comma-separated)")
-        .default("editor".to_string())
-        .validate_with(|input: &String| -> Result<(), String> {
-            let parsed: Vec<&str> = input.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-            if parsed.is_empty() {
-                return Err("At least one window name is required".to_string());
-            }
-            Ok(())
-        })
-        .interact_text()
+    // ── tmux Windows ──
+    section_header("tmux Windows");
+    let default_win_display = DEFAULT_WINDOW_NAMES.join(", ");
+    println!("  Each branch gets a tmux session with these windows.");
+    println!("  Default: {default_win_display}");
+    println!();
+
+    let use_defaults = dialoguer::Confirm::new()
+        .with_prompt("  Use default windows?")
+        .default(true)
+        .interact()
         .context("Prompt cancelled")?;
 
-    let window_names: Vec<String> = windows_input
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-
-    let mut windows: Vec<WindowEntry> = Vec::new();
-    for name in &window_names {
-        let cmd: String = dialoguer::Input::new()
-            .with_prompt(format!("Command for '{}' (optional, Enter to skip)", name))
-            .default(String::new())
-            .allow_empty(true)
+    let windows = if use_defaults {
+        DEFAULT_WINDOW_NAMES.iter().map(|&n| WindowEntry::Simple(n.to_string())).collect()
+    } else {
+        println!();
+        let windows_input: String = dialoguer::Input::new()
+            .with_prompt("  Windows (comma-separated)")
+            .default(default_win_display.clone())
+            .validate_with(|input: &String| -> Result<(), String> {
+                let parsed: Vec<&str> = input.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                if parsed.is_empty() {
+                    return Err("At least one window name is required".to_string());
+                }
+                Ok(())
+            })
             .interact_text()
             .context("Prompt cancelled")?;
 
-        if cmd.trim().is_empty() {
-            windows.push(WindowEntry::Simple(name.clone()));
-        } else {
-            windows.push(WindowEntry::Config(WindowConfig {
-                name: name.clone(),
-                command: Some(cmd.trim().to_string()),
-            }));
+        let window_names: Vec<String> = windows_input
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut entries: Vec<WindowEntry> = Vec::new();
+        for wn in &window_names {
+            let cmd: String = dialoguer::Input::new()
+                .with_prompt(format!("  Command for '{}' (Enter to skip)", wn))
+                .default(String::new())
+                .allow_empty(true)
+                .interact_text()
+                .context("Prompt cancelled")?;
+
+            if cmd.trim().is_empty() {
+                entries.push(WindowEntry::Simple(wn.clone()));
+            } else {
+                entries.push(WindowEntry::Config(WindowConfig {
+                    name: wn.clone(),
+                    command: Some(cmd.trim().to_string()),
+                }));
+            }
         }
-    }
+        entries
+    };
+
+    // ── Environment ──
+    section_header("Environment");
+    println!("  .env files to copy into new worktrees (relative to project root).");
+    println!();
 
     let env_input: String = dialoguer::Input::new()
-        .with_prompt("Env files (comma-separated, optional)")
+        .with_prompt("  Env files (comma-separated, Enter to skip)")
         .default(String::new())
         .allow_empty(true)
         .interact_text()
@@ -191,12 +240,35 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
         .filter(|s| !s.is_empty())
         .collect();
 
+    // ── Claude ──
+    section_header("Claude");
+    println!("  How should Claude Code run in this project?");
+    println!();
+
+    let claude_mode_options = &[
+        "interactive — Claude asks before taking actions",
+        "auto — Claude runs with --dangerously-skip-permissions",
+    ];
+    let claude_mode_index = dialoguer::Select::new()
+        .with_prompt("  Permissions mode")
+        .items(claude_mode_options)
+        .default(0)
+        .interact()
+        .context("Prompt cancelled")?;
+
+    let claude_mode = if claude_mode_index == 1 {
+        ClaudePermissions::Auto
+    } else {
+        ClaudePermissions::Interactive
+    };
+
     Ok(ProjectAnswers {
         name,
         root,
         default_branch,
         windows,
         env_files,
+        claude_mode,
     })
 }
 

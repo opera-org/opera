@@ -33,7 +33,7 @@ Create `~/.config/opera/opera.json`:
     "myapp": {
       "root": "~/dev/myapp",
       "defaultBranch": "main",
-      "windows": ["editor", "server", "shell"],
+      "windows": ["claude", "editor", "shell"],
       "envFiles": [".env", ".env.local"]
     }
   }
@@ -44,7 +44,7 @@ Create `~/.config/opera/opera.json`:
 |-------|---------|-------------|
 | `root` | *(required)* | Path to the project's git repo |
 | `defaultBranch` | `"main"` | Primary branch (not removable) |
-| `windows` | `["editor"]` | Tmux windows created per branch session |
+| `windows` | `["claude", "editor", "shell"]` | Tmux windows created per branch session |
 | `envFiles` | `[]` | Files copied from root into new worktrees |
 | `setupCommand` | `null` | Command to run after creating a worktree |
 
@@ -87,11 +87,11 @@ Run `opera --help` for the full command reference, or `opera <project>` / `opera
 
 | Command | Status | Description |
 |---------|--------|-------------|
-| `opera init` | coming soon | Interactive project setup |
-| `opera ls` | coming soon | List all projects |
+| `opera init` | working | Interactive project setup |
+| `opera ls` | working | List all projects |
 | `opera afk` | coming soon | Enter AFK mode |
 | `opera atk` | coming soon | Return from AFK mode |
-| `opera project init` | coming soon | Interactive project setup |
+| `opera project init` | working | Add another project |
 | `opera project remove <name>` | coming soon | Remove a project |
 
 ### Dynamic commands (positional)
@@ -112,7 +112,7 @@ Run `opera --help` for the full command reference, or `opera <project>` / `opera
 | `opera <project> <branch> start` | Get attach info for a branch |
 | `opera <project> <branch> remove [--force\|-y]` | Remove a branch |
 
-**Task-level** *(coming soon):*
+**Task-level:**
 
 | Command | Description |
 |---------|-------------|

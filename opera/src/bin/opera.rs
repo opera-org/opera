@@ -209,6 +209,7 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
                         "defaultBranch": answers.default_branch,
                         "windows": answers.windows,
                         "envFiles": answers.env_files,
+                        "claudeMode": answers.claude_mode,
                     }),
                 };
                 send_and_print("project:init", request).await
@@ -856,7 +857,13 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
             let project = data["project"].as_str().unwrap_or("?");
             let branch = data["branch"].as_str().unwrap_or("?");
             let task = data["task"].as_str().unwrap_or("?");
-            format!("Spawned Claude on task '{task}' (branch '{branch}', project '{project}')")
+            let attach = data["attach"].as_str().unwrap_or("");
+
+            let mut out = format!("Spawned Claude on task '{task}' (branch '{branch}', project '{project}')");
+            if !attach.is_empty() {
+                out.push_str(&format!("\n  Attach: {attach}"));
+            }
+            out
         }
         "claude:stop" => {
             let project = data["project"].as_str().unwrap_or("?");

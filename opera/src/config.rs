@@ -60,6 +60,19 @@ pub struct OperaConfig {
     pub log_level: LogLevel,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudePermissions {
+    Interactive,
+    Auto,
+}
+
+impl Default for ClaudePermissions {
+    fn default() -> Self {
+        ClaudePermissions::Interactive
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectConfig {
@@ -76,6 +89,9 @@ pub struct ProjectConfig {
 
     #[serde(default)]
     pub setup_command: Option<String>,
+
+    #[serde(default)]
+    pub claude_mode: ClaudePermissions,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,7 +125,11 @@ fn default_default_branch() -> String {
 }
 
 fn default_windows() -> Vec<WindowEntry> {
-    vec![WindowEntry::Simple("editor".to_string())]
+    vec![
+        WindowEntry::Simple("claude".to_string()),
+        WindowEntry::Simple("editor".to_string()),
+        WindowEntry::Simple("shell".to_string()),
+    ]
 }
 
 fn default_log_level() -> LogLevel {

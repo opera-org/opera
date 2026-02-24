@@ -61,6 +61,7 @@ impl TestProject {
                 windows,
                 env_files: vec![],
                 setup_command: None,
+                claude_mode: Default::default(),
             },
         );
         OperaConfig {
@@ -335,6 +336,7 @@ async fn list_returns_all_config_projects() {
             windows: vec![],
             env_files: vec![],
             setup_command: None,
+            claude_mode: Default::default(),
         },
     );
     projects.insert(
@@ -345,6 +347,7 @@ async fn list_returns_all_config_projects() {
             windows: vec![],
             env_files: vec![],
             setup_command: None,
+            claude_mode: Default::default(),
         },
     );
     let config = OperaConfig {

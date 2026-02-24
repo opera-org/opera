@@ -68,6 +68,7 @@ impl TestProject {
                 windows,
                 env_files: vec![],
                 setup_command: None,
+                claude_mode: Default::default(),
             },
         );
         OperaConfig {

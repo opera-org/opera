@@ -17,7 +17,7 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
       "root": "string (required)",
 
       // tmux windows to create in each branch session
-      // Default: ["editor"]
+      // Default: ["claude", "editor", "shell"]
       "windows": ["string"],
 
       // .env file paths to copy from main to new worktrees
@@ -29,7 +29,12 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
       "defaultBranch": "string",
 
       // Shell command to run after creating a new worktree (optional)
-      "setupCommand": "string (optional)"
+      "setupCommand": "string (optional)",
+
+      // Claude permissions mode (optional)
+      // "interactive" (default) — Claude runs normally, asks for permissions
+      // "auto" — Claude runs with --dangerously-skip-permissions
+      "claudeMode": "string (optional, default: \"interactive\")"
     }
   },
 
@@ -99,11 +104,20 @@ pub struct ProjectConfig {
     #[serde(default = "default_default_branch")]
     pub default_branch: String,
     #[serde(default = "default_windows")]
-    pub windows: Vec<String>,
+    pub windows: Vec<WindowEntry>,  // Default: ["claude", "editor", "shell"]
     #[serde(default)]
     pub env_files: Vec<String>,
     #[serde(default)]
     pub setup_command: Option<String>,
+    #[serde(default)]
+    pub claude_mode: ClaudePermissions,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ClaudePermissions {
+    Interactive,  // default — Claude asks for permissions
+    Auto,         // Claude runs with --dangerously-skip-permissions
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

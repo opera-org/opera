@@ -118,7 +118,7 @@ The trigger for the entire TG-based remote development flow. `opera afk` sends `
 
 ### What's NOT yet implemented (future work)
 
-- Better deep link UX: explain clearly why the user needs to click the link and what it does (e.g. "Click to create a Telegram group for this project. The bot will be added automatically and you'll get forum topics for each branch.")
+- ~~Better deep link UX~~ — DONE: step-by-step instructions for group prep (Topics must be enabled), what the link does, and next steps
 - Tmux state snapshot/restore on afk enter/exit
 - Auto-spawning executor Claude sessions
 - Project-scoped AFK (`opera afk -p myapp`)

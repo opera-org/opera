@@ -975,7 +975,11 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
         }
         "afk:enter" => {
             let projects = data["projects"].as_array();
-            let mut out = String::from("Entering AFK mode.\n");
+            let mut out = String::from("\x1b[1mAFK mode enabled\x1b[0m — Telegram bot is now your remote interface.\n\n");
+
+            let mut linked_count = 0usize;
+            let mut pending_links: Vec<(String, String)> = Vec::new();
+            let mut error_count = 0usize;
 
             if let Some(projects) = projects {
                 for p in projects {
@@ -983,34 +987,70 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                     let status = p["status"].as_str().unwrap_or("unknown");
                     match status {
                         "active" => {
+                            linked_count += 1;
                             let synced = p["branchesSynced"].as_u64().unwrap_or(0);
                             if synced > 0 {
-                                out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked ({synced} branch(es) synced)\n"));
+                                out.push_str(&format!(
+                                    "  \x1b[32m✓\x1b[0m \x1b[1m{name}\x1b[0m — linked, {synced} branch{} synced as forum topic{}\n",
+                                    if synced == 1 { "" } else { "es" },
+                                    if synced == 1 { "" } else { "s" },
+                                ));
                             } else {
-                                out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked\n"));
+                                out.push_str(&format!("  \x1b[32m✓\x1b[0m \x1b[1m{name}\x1b[0m — linked\n"));
                             }
                         }
                         "pending_group" => {
-                            let link = p["deepLink"].as_str().unwrap_or("");
-                            out.push_str(&format!("  \x1b[33m→\x1b[0m {name} — needs Telegram group\n"));
+                            let link = p["deepLink"]
+                                .as_str()
+                                .or_else(|| p["deepLink"].as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            out.push_str(&format!("  \x1b[33m⏳\x1b[0m \x1b[1m{name}\x1b[0m — waiting for Telegram group\n"));
                             if !link.is_empty() {
-                                out.push_str(&format!("    {link}\n"));
+                                pending_links.push((name.to_string(), link));
                             }
                         }
                         "error" => {
+                            error_count += 1;
                             let err = p["error"].as_str().unwrap_or("unknown error");
-                            out.push_str(&format!("  \x1b[31m✗\x1b[0m {name} — {err}\n"));
+                            out.push_str(&format!("  \x1b[31m✗\x1b[0m \x1b[1m{name}\x1b[0m — {err}\n"));
                         }
                         _ => {
-                            out.push_str(&format!("  {name} — {status}\n"));
+                            out.push_str(&format!("  \x1b[90m?\x1b[0m \x1b[1m{name}\x1b[0m — {status}\n"));
                         }
                     }
                 }
             }
 
+            // Show setup instructions for pending projects
+            if !pending_links.is_empty() {
+                out.push('\n');
+                out.push_str("\x1b[1;33mSetup needed:\x1b[0m\n");
+                out.push_str("Each project needs a Telegram group with \x1b[1mTopics enabled\x1b[0m.\n\n");
+                out.push_str("\x1b[1mBefore clicking the link:\x1b[0m\n");
+                out.push_str("  1. Open Telegram and create a group (or use an existing one)\n");
+                out.push_str("  2. Go to Group Settings → Topics → switch \x1b[1mON\x1b[0m\n");
+                out.push_str("     (This turns the group into a forum with threads per branch)\n\n");
+                out.push_str("\x1b[1mThen click the link below:\x1b[0m\n");
+                out.push_str("  It will open Telegram and ask you to select a group.\n");
+                out.push_str("  Pick the group you prepared — the bot joins automatically and links the project.\n\n");
+                for (name, link) in &pending_links {
+                    out.push_str(&format!("  \x1b[1m{name}\x1b[0m → \x1b[4m{link}\x1b[0m\n"));
+                }
+                out.push_str("\nYour branches have already been sent to the bot and will sync automatically once the group is linked.\n");
+            }
+
+            // Summary
+            if linked_count > 0 && pending_links.is_empty() && error_count == 0 {
+                out.push_str("\nAll projects synced. Use Telegram to manage tasks remotely.\n");
+                out.push_str("Run \x1b[1mopera atk\x1b[0m when you're back.\n");
+            }
+
             out.trim_end().to_string()
         }
-        "atk:enter" => "Back at keyboard.".to_string(),
+        "atk:enter" => {
+            "\x1b[1mBack at keyboard.\x1b[0m AFK mode disabled, local workflow resumed.\nRun \x1b[1mopera status\x1b[0m to see current state.".to_string()
+        }
         // Fallback: pretty-printed JSON for unknown/future commands
         _ => serde_json::to_string_pretty(data).unwrap_or_else(|_| format!("{data}")),
     }

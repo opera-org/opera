@@ -38,7 +38,12 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
     }
   },
 
-  // Telegram bot configuration (optional — needed for TG integration)
+  // Path to the bot's Unix socket (for opera server → bot communication)
+  // Default: "~/.local/share/opera/bot.sock"
+  // Decoupled from telegram config — always works, no auth needed
+  "botSocket": "string",
+
+  // Telegram bot configuration (optional — needed for future automated group creation)
   "telegram": {
     // Bot token from @BotFather
     "botToken": "string (required if telegram block present)",
@@ -47,11 +52,7 @@ If `$XDG_CONFIG_HOME` is set, use `$XDG_CONFIG_HOME/opera/opera.json` instead.
     "chatId": "number (required if telegram block present)",
 
     // Topic ID within the chat for threaded notifications (optional)
-    "topicId": "number (optional)",
-
-    // Path to the bot's Unix socket
-    // Default: "~/.local/share/opera/bot.sock"
-    "botSocket": "string"
+    "topicId": "number (optional)"
   },
 
   // Anthropic API key for Claude Code instances
@@ -89,6 +90,8 @@ In the Rust server, config validation uses `serde` for deserialization with cust
 #[derive(Debug, Deserialize, Serialize)]
 pub struct OperaConfig {
     pub projects: HashMap<String, ProjectConfig>,
+    #[serde(default = "default_bot_socket")]
+    pub bot_socket: String,  // top-level, decoupled from TelegramConfig
     pub telegram: Option<TelegramConfig>,
     pub anthropic_api_key: Option<String>,
     #[serde(default = "default_socket_dir")]
@@ -127,8 +130,6 @@ pub struct TelegramConfig {
     pub chat_id: i64,
     #[serde(default)]
     pub topic_id: Option<i64>,
-    #[serde(default = "default_bot_socket")]
-    pub bot_socket: String,
 }
 ```
 

@@ -1,5 +1,8 @@
 import type { Bot } from "grammy";
+import type { ProjectManager } from "../../projects/project-manager.ts";
+import type { OperaClient } from "../../socket/opera-client.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
+import type { TaskState } from "../../tasks/types.ts";
 import {
 	confirmCommitKeyboard,
 	confirmPushKeyboard,
@@ -7,9 +10,21 @@ import {
 	postPushKeyboard,
 } from "../keyboards.ts";
 
+/** Resolve project name from a task, returns undefined if not found. */
+function getProjectName(
+	task: TaskState,
+	projectManager: ProjectManager,
+): string | undefined {
+	if (!task.projectId) return undefined;
+	const project = projectManager.getProject(task.projectId);
+	return project?.projectName;
+}
+
 export function registerApproveCallbacks(
 	bot: Bot,
 	taskManager: TaskManager,
+	projectManager: ProjectManager,
+	operaClient: OperaClient,
 ): void {
 	// --- Plan approval flow ---
 
@@ -26,6 +41,28 @@ export function registerApproveCallbacks(
 		await ctx.answerCallbackQuery({ text: "Approved! Starting execution..." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
 		await taskManager.approve(taskId);
+
+		// Spawn Claude on the opera server (non-blocking)
+		const projectName = getProjectName(task, projectManager);
+		if (projectName) {
+			const result = await operaClient.claudeSpawn({
+				project: projectName,
+				branch: task.taskName,
+				task: task.taskName,
+			});
+			if (!result.ok) {
+				console.warn(
+					`[opera] claudeSpawn failed for ${projectName}/${task.taskName}: ${result.error}`,
+				);
+				await ctx.api
+					.sendMessage(
+						task.chatId,
+						`⚠ Could not spawn Claude: ${result.error}`,
+						{ message_thread_id: task.topicId },
+					)
+					.catch(() => {});
+			}
+		}
 	});
 
 	bot.callbackQuery(/^changes:(.+)$/, async (ctx) => {
@@ -63,6 +100,21 @@ export function registerApproveCallbacks(
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
 		await taskManager.cancel(taskId);
 
+		// Stop Claude on the opera server (non-blocking)
+		const projectName = getProjectName(task, projectManager);
+		if (projectName) {
+			const result = await operaClient.claudeStop({
+				project: projectName,
+				branch: task.taskName,
+				task: task.taskName,
+			});
+			if (!result.ok) {
+				console.warn(
+					`[opera] claudeStop failed for ${projectName}/${task.taskName}: ${result.error}`,
+				);
+			}
+		}
+
 		await ctx.api.sendMessage(
 			task.chatId,
 			"Task cancelled. Delete this topic?",
@@ -88,6 +140,27 @@ export function registerApproveCallbacks(
 
 		await ctx.answerCallbackQuery({ text: "Deleting topic..." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+
+		// Stop Claude + remove branch on the opera server (non-blocking)
+		const projectName = getProjectName(task, projectManager);
+		if (projectName) {
+			await operaClient
+				.claudeStop({
+					project: projectName,
+					branch: task.taskName,
+					task: task.taskName,
+				})
+				.catch(() => {});
+			const result = await operaClient.branchRemove({
+				project: projectName,
+				branch: task.taskName,
+			});
+			if (!result.ok) {
+				console.warn(
+					`[opera] branchRemove failed for ${projectName}/${task.taskName}: ${result.error}`,
+				);
+			}
+		}
 
 		try {
 			await ctx.api.deleteForumTopic(task.chatId, task.topicId);

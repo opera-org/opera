@@ -28,22 +28,34 @@
 - Pending branches buffer (queued before group is linked, synced after)
 - Auth middleware, topic router, message splitting
 
-**Socket Integration (opera server → bot):**
-- `project:create` — creates pending project, returns deep link
-- `project:sync` — syncs tasks as forum topics
-- `project:remove` — soft-deletes project
-- `branch:created` — creates forum topic + task (or queues as pending)
-- `branch:removed` — cancels task, deletes forum topic
+**Socket Integration (opera server ↔ bot, bidirectional):**
+- `project:create` — creates pending project, returns deep link (server → bot)
+- `project:sync` — syncs tasks as forum topics (server → bot)
+- `project:remove` — soft-deletes project (server → bot)
+- `branch:created` — creates forum topic + task, or queues as pending (server → bot)
+- `branch:removed` — cancels task, deletes forum topic (server → bot)
+- `claude:spawn` — spawn Claude on a task (bot → opera server)
+- `claude:stop` — stop Claude on a task (bot → opera server)
+- `branch:create` — create worktree + tmux session (bot → opera server)
+- `branch:remove` — remove worktree + tmux session (bot → opera server)
+
+**AFK/ATK mode:**
+- `opera afk` — sends `project:create` for each project, syncs existing branches as forum topics, sets AFK flag, prints deep links for unlinked projects
+- `opera atk` — clears AFK flag
+
+**Config:**
+- `bot_socket` decoupled from `TelegramConfig` — top-level field in `OperaConfig` with default `~/.local/share/opera/bot.sock`, so bot notifications work without telegram auth
 
 ### What's NOT Built
 
 - Telegram auth in `opera init` — optional tdlib/userbot login for automated group creation
-- `opera afk` / `opera atk` — stubbed with `todo!()` in Rust
 - Real pipeline — `StubPipelineHandler` returns fake data with delays
-- Reverse socket (bot → opera server) — bot can't trigger execution
-- Branch creation from TG (`/task` → opera server)
+- Branch creation from TG (`/task` → opera server → creates branch/worktree/tmux, `opera atk` syncs locally)
 - Pipeline interruption
 - Interactive prompts from Claude in TG
+- AFK deep link UX — clearer instructions for why/how to use the deep link
+- AFK tmux snapshot/restore (afk currently only syncs to TG, doesn't snapshot tmux state)
+- AFK executor Claude auto-spawn
 
 ---
 
@@ -87,34 +99,30 @@ An optional step in the init wizard where the user logs into Telegram via phone 
 
 ---
 
-## 2. `opera afk` / `opera atk` implementation
+## 2. `opera afk` / `opera atk` — IMPLEMENTED
 
-The trigger for the entire TG-based remote development flow. Without `afk`, there's no way to initiate the bot ↔ server bridge (it's what sends `project:create` to the bot and returns the deep link).
+The trigger for the entire TG-based remote development flow. `opera afk` sends `project:create` to the bot for each project and syncs existing branches as forum topics.
 
-### What `opera afk` needs to do
+### What's implemented
 
-1. **Snapshot tmux state** — save current sessions, active windows per project to state.json
-2. **Sync to Telegram** — for each project, send `project:create` to bot (returns deep link if not yet linked)
-3. **Print deep links** for any projects that need group linking
-4. **Optionally spin up executors** — create tmux window with Claude in auto mode per project (deferred, can be manual via `opera <proj> <branch> <task> claude`)
-5. **Set AFK flag** in state so `opera status` reflects it
+**`opera afk`:**
+1. Sends `project:create` to bot for each configured project
+2. Syncs existing non-default branches via `branch:created` notifications (creates forum topics)
+3. Sets AFK flag in state with timestamp
+4. Prints per-project status: linked/pending, deep link URLs for unlinked projects, branch sync count
+5. Graceful degradation: if bot is unreachable, prints error but doesn't crash
 
-### What `opera atk` needs to do
+**`opera atk`:**
+1. Clears AFK flag from state
+2. Persists state
 
-1. **Restore tmux snapshot** — reselect active windows
-2. **Kill executor windows** if any were created
-3. **Clear AFK flag** from state
-4. **Optionally disconnect TG sync** (or just leave it running)
+### What's NOT yet implemented (future work)
 
-### Dependencies
-
-- None — all building blocks exist (socket client in Rust, `project:create` handler in bot, tmux snapshot functions stubbed)
-
-### Open questions
-
-- Should `afk` be project-scoped (`opera afk -p myapp`) or global?
-- Should executors be auto-created or manual?
-- What happens to running Claude sessions when entering AFK?
+- Better deep link UX: explain clearly why the user needs to click the link and what it does (e.g. "Click to create a Telegram group for this project. The bot will be added automatically and you'll get forum topics for each branch.")
+- Tmux state snapshot/restore on afk enter/exit
+- Auto-spawning executor Claude sessions
+- Project-scoped AFK (`opera afk -p myapp`)
+- Switching running Claude sessions to plan-only mode during AFK
 
 ---
 
@@ -151,45 +159,66 @@ The `StubPipelineHandler` needs to be replaced with a real implementation that u
 
 ---
 
-## 4. Reverse socket (bot → opera server)
+## 4. Reverse socket (bot → opera server) — IMPLEMENTED
 
-Currently communication is one-way: opera server → bot. For the bot to trigger actions (approve → execute, cancel → remove branch), it needs to talk back.
+The bot connects to `opera.sock` as a client, sending NDJSON commands. This enables the TG approval flow to trigger real actions on the opera server.
 
-### Options
+### What's implemented
 
-**A. Bot connects to opera server socket as client:**
-- Bot sends NDJSON commands to `~/.local/share/opera/opera.sock`
-- Reuses existing socket protocol
-- Simplest to implement — opera server already has the dispatch table
-- Bot just needs a `sendToOperaServer()` utility
+- `sendToOperaServer()` low-level NDJSON socket client (`telegram-bot/src/socket/client.ts`)
+- `OperaClient` typed wrapper (`telegram-bot/src/socket/opera-client.ts`) with methods:
+  - `claudeSpawn({project, branch, task})` — triggered on plan approval in TG
+  - `claudeStop({project, branch, task})` — triggered on cancel in TG
+  - `branchCreate({project, branch})` — for future `/task` → branch creation from TG
+  - `branchRemove({project, branch, force?})` — triggered on cancel + delete topic in TG
+- Connect-per-request pattern with 10s timeout
+- `OperaClientError` with typed codes: `CONNECT_FAILED`, `TIMEOUT`, `PARSE_FAILED`, `READ_FAILED`
+- Graceful degradation: `CONNECT_FAILED` → `{ok: false, error: "Opera server not running"}` (non-fatal, TG state transitions still proceed)
+- `OPERA_SERVER_SOCKET_PATH` env var in bot config (defaults to `~/.local/share/opera/opera.sock`)
 
-**B. HTTP/webhook from bot to opera server:**
-- More complex, less aligned with current architecture
+### Integration points
 
-**C. Bot shells out to CLI:**
-- `exec("opera myapp my-branch my-task claude")`
-- Quick and dirty, but workable for MVP
-
-### Recommended approach
-
-Option A — bot connects to opera server socket. Add a `sendToOperaServer(command, payload)` function in the bot that mirrors how the CLI talks to the server. The bot already knows project/branch/task names from its own state.
-
-### New commands needed (bot → opera server)
-
-| Command | When | What it does |
-|---------|------|-------------|
-| `claude:spawn` | User approves plan in TG | Spawn Claude in task's tmux window |
-| `claude:stop` | User cancels in TG | Stop Claude in tmux window |
-| `branch:create` | `/task` in TG (future) | Create worktree + tmux session |
-| `branch:remove` | `/cancel` + delete in TG | Remove worktree + tmux session |
-
-### Dependencies
-
-- Opera server socket must be running and accessible from the bot process
+- `approve:<id>` callback → `operaClient.claudeSpawn()`
+- `/cancel` command → `operaClient.claudeStop()`
+- `cancel_delete:<id>` callback → `operaClient.claudeStop()` + `operaClient.branchRemove()`
 
 ---
 
-## 5. Pipeline interruption (escape key equivalent)
+## 5. Branch creation from Telegram (`/task` → opera server)
+
+During AFK mode, the user should be able to create new tasks from Telegram that result in real branches on the opera server.
+
+### Flow
+
+1. User sends `/task fix-auth Implement OAuth2 login` in the project's TG group
+2. Bot creates the forum topic + task state (already works)
+3. **NEW**: Bot sends `branch:create { project, branch: "fix-auth" }` to opera server via reverse socket
+4. Opera server creates git worktree + tmux session for `fix-auth`
+5. Pipeline proceeds (planning → approval → execution)
+6. When user runs `opera atk`, all branches/state created during AFK are already persisted — local tmux sessions exist and are ready to attach
+
+### AFK-only vs always-on (confirm with human before implementing)
+
+**Current decision: AFK-only.** The bot only sends `branch:create` to the opera server when the server is in AFK mode. This keeps TG as a remote-only interface — when at the keyboard, branches are created via `opera <project> branch <name>`.
+
+**Alternative: always-on.** `/task` always creates a branch on the opera server regardless of AFK state. This would make TG a first-class interface even while the developer is at their desk. Upside: simpler (no AFK gate), useful for collaborators who only use TG. Downside: branches appearing locally while you're actively working could be surprising.
+
+> **Before implementing, ask Arjun or Matcha:** Are we sticking with AFK-only, or should `/task` always create branches on the server regardless of AFK state?
+
+### Other considerations
+
+- The `branchCreate` method already exists in `OperaClient` — just needs to be wired into the `/task` command flow
+- Error handling: if opera server is down, the task still gets created in TG (graceful degradation), but no local branch. When opera server comes back up, need a sync mechanism.
+- `opera atk` sync: on ATK, opera server should verify its local state matches what the bot created during AFK (branches, tasks). May need a reconciliation step.
+
+### Dependencies
+
+- Reverse socket (item 4) — DONE
+- Real pipeline (item 3) — for the planning/execution to actually work after branch creation
+
+---
+
+## 6. Pipeline interruption (escape key equivalent)
 
 In CLI Claude Code, pressing Escape interrupts the current operation. The TG bot needs an equivalent.
 
@@ -208,11 +237,11 @@ In CLI Claude Code, pressing Escape interrupts the current operation. The TG bot
 
 ### Dependencies
 
-- Real pipeline (item #2) — interruption only matters with real Claude
+- Real pipeline (item 3) — interruption only matters with real Claude
 
 ---
 
-## 6. Topic deletion → branch removal sync (TG → Opera Server)
+## 7. Topic deletion → branch removal sync (TG → Opera Server)
 
 When a forum topic is deleted in Telegram, the corresponding branch should be cleaned up.
 
@@ -226,11 +255,11 @@ Telegram doesn't send webhooks for topic deletion. Simplest path:
 
 ### Dependencies
 
-- Reverse socket (item #3) — for bot to tell opera server to clean up
+- Reverse socket (item 4) — DONE
 
 ---
 
-## 7. Interactive prompts in TG (Claude's AskUserQuestion equivalent)
+## 8. Interactive prompts in TG (Claude's AskUserQuestion equivalent)
 
 During planning, Claude sometimes asks the user to choose between approaches. The TG bot needs to support this.
 
@@ -244,20 +273,23 @@ During planning, Claude sometimes asks the user to choose between approaches. Th
 
 ### Dependencies
 
-- Real pipeline (item #2) — prompts come from Claude
-- Reverse socket (item #3) — answers need to reach Claude
+- Real pipeline (item 3) — prompts come from Claude
+- Reverse socket (item 4) — DONE
 
 ---
 
 ## Priority Order
 
-1. **Telegram auth** — optional, but unblocks automated group creation in `opera afk`
-2. **`opera afk`** — unblocks the TG integration flow (works with or without auth — deep link fallback)
-3. **Real pipeline** — makes the system actually useful
-4. **Reverse socket** — unblocks bot → server communication
-5. **Pipeline interruption** — safety feature for real pipeline
-6. **Topic deletion sync** — cleanup/consistency
-7. **Interactive prompts** — polish
+1. **Real pipeline** (item 3) — replace stub with Claude Code CLI output streaming to TG
+2. **Branch creation from TG** (item 5) — `/task` in TG creates branch on opera server during AFK
+3. **AFK deep link UX** (item 2) — clearer instructions when printing deep links
+4. **Telegram auth** (item 1) — optional, unblocks automated group creation
+5. **AFK tmux snapshot/restore** (item 2) — save/restore tmux state on afk/atk
+6. **Pipeline interruption** (item 6) — `/stop` button during planning/executing
+7. **Topic deletion sync** (item 7) — cleanup/consistency
+8. **Interactive prompts** (item 8) — Claude's AskUserQuestion in TG
+
+*Completed: `opera afk`/`opera atk` (item 2), reverse socket (item 4)*
 
 ---
 

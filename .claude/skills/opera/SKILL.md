@@ -126,11 +126,8 @@ Opera reads its config from `~/.config/opera/opera.json`. Minimal shape:
       "defaultBranch": "main"
     }
   },
-  "telegram": {
-    "botToken": "123456:ABC-DEF...",
-    "allowedUsers": [12345678]
-  },
-  "anthropicApiKey": "sk-ant-api03-...",
+  "botSocket": "~/.local/share/opera/bot.sock",  // default, can be omitted
+  "telegram": null,  // optional — for future automated group creation
   "socketDir": "~/.local/share/opera",
   "logLevel": "info"
 }
@@ -205,23 +202,33 @@ Two modes: **plan** (read-only, generates plans) and **execute** (makes changes)
 
 AFK mode enables remote development via Telegram:
 
-- `opera afk` — snapshots tmux state, syncs projects/branches to TG forum topics, spins up
-  an executor Claude per project, switches other sessions to plan-only mode
-- `opera atk` — restores tmux snapshot, disconnects TG flow, resumes local workflow
+- `opera afk` — sends `project:create` for each project (returns deep link if not yet linked),
+  syncs existing branches as forum topics via `branch:created`, sets AFK flag with timestamp.
+  Prints per-project status with deep links for unlinked projects and branch sync counts.
+- `opera atk` — clears AFK flag, persists state.
 
 In AFK mode, the TG bot becomes the primary interface for approvals and feedback.
+
+**Not yet implemented**: tmux snapshot/restore, executor Claude auto-spawn, project-scoped AFK.
 
 > **Deep dive**: [references/afk-atk-mode.md](references/afk-atk-mode.md) — state machine,
 > entry/exit flows, edge cases, scoped AFK with `--project`.
 
 ## Telegram Integration
 
-The existing `telegram-bot/` code stays as-is. Opera Server connects to the bot's existing
-Unix socket and sends commands to sync state. The bot handles:
+Communication is **bidirectional** via Unix sockets:
+
+- **Opera Server → Bot** (`bot.sock`): `project:create`, `project:sync`, `project:remove`,
+  `branch:created`, `branch:removed` — syncs state to Telegram
+- **Bot → Opera Server** (`opera.sock`): `claude:spawn`, `claude:stop`, `branch:create`,
+  `branch:remove` — triggers actions from TG approval flow
+
+The bot handles:
 
 - Supergroups per project, forum topics per branch
 - Task approval flow (plan → approve → execute → stage → commit → push)
 - User feedback capture in forum topics
+- Reverse socket calls are non-blocking: if opera server is down, TG state transitions still proceed
 
 > **Deep dive**: [references/telegram-integration.md](references/telegram-integration.md) —
 > existing bot architecture, gradual integration strategy, new socket commands.

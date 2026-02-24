@@ -1,6 +1,7 @@
 import { Bot } from "grammy";
 import type { Config } from "../config.ts";
 import type { ProjectManager } from "../projects/project-manager.ts";
+import type { OperaClient } from "../socket/opera-client.ts";
 import type { TaskManager } from "../tasks/task-manager.ts";
 import { registerApproveCallbacks } from "./commands/approve.ts";
 import { registerCancelCommand } from "./commands/cancel.ts";
@@ -23,6 +24,7 @@ export function createBot(
 	config: Config,
 	taskManager: TaskManager,
 	projectManager: ProjectManager,
+	operaClient: OperaClient,
 ): Bot {
 	const bot = new Bot(config.TG_BOT_TOKEN);
 
@@ -40,7 +42,7 @@ export function createBot(
 	registerStatusCommand(bot, taskManager);
 	registerCommitCommand(bot, taskManager);
 	registerPushCommand(bot, taskManager);
-	registerCancelCommand(bot, taskManager);
+	registerCancelCommand(bot, taskManager, projectManager, operaClient);
 	registerStageCommand(bot, taskManager);
 	registerGdiffCommand(bot, taskManager);
 	registerPlanCommand(bot, taskManager);
@@ -48,7 +50,7 @@ export function createBot(
 	registerFilesCommand(bot, taskManager);
 
 	// Callback queries (inline keyboard buttons)
-	registerApproveCallbacks(bot, taskManager);
+	registerApproveCallbacks(bot, taskManager, projectManager, operaClient);
 
 	// Listeners
 	registerChatMemberListener(bot, projectManager);

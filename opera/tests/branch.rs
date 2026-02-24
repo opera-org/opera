@@ -266,8 +266,9 @@ async fn create_branch_creates_worktree_and_session() {
     assert!(wt_path.exists(), "worktree directory should exist");
 
     // Verify tmux session exists with correct windows
-    assert!(tmux::session_exists(&tp.name, "feature-x"));
-    let windows = get_window_names(&tp.name, "feature-x");
+    let session = tmux::session_name(&tp.name, "feature-x");
+    assert!(tmux::session_exists(&tp.name, &session));
+    let windows = get_window_names(&tp.name, &session);
     assert_eq!(windows, vec!["editor", "server"]);
 }
 
@@ -294,7 +295,8 @@ async fn create_branch_persists_state() {
     assert_eq!(branch["status"], "active");
     assert_eq!(branch["name"], "feat-persist");
     assert!(branch["worktreePath"].is_string());
-    assert_eq!(branch["tmuxSession"], "feat-persist");
+    let expected_session = tmux::session_name(&tp.name, "feat-persist");
+    assert_eq!(branch["tmuxSession"], expected_session);
 }
 
 #[tokio::test]
@@ -401,7 +403,8 @@ async fn start_branch_returns_attach_command() {
     let data = resp.data.unwrap();
     let attach = data["attach"].as_str().unwrap();
     assert!(attach.contains("tmux -L"));
-    assert!(attach.contains("attach -t feat-start"));
+    let expected_session = tmux::session_name(&tp.name, "feat-start");
+    assert!(attach.contains(&format!("attach -t {expected_session}")));
 }
 
 #[tokio::test]
@@ -440,7 +443,8 @@ async fn remove_branch_removes_worktree_and_session() {
     assert!(resp.ok);
     let wt_path = PathBuf::from(resp.data.unwrap()["worktreePath"].as_str().unwrap());
     assert!(wt_path.exists());
-    assert!(tmux::session_exists(&tp.name, "to-remove"));
+    let session = tmux::session_name(&tp.name, "to-remove");
+    assert!(tmux::session_exists(&tp.name, &session));
 
     // Remove it
     let remove_payload = serde_json::json!({
@@ -452,7 +456,7 @@ async fn remove_branch_removes_worktree_and_session() {
 
     assert!(!wt_path.exists(), "worktree should be removed");
     assert!(
-        !tmux::session_exists(&tp.name, "to-remove"),
+        !tmux::session_exists(&tp.name, &session),
         "tmux session should be removed"
     );
 }

@@ -154,7 +154,8 @@ async fn start_creates_session_with_configured_windows() {
     assert_eq!(data["status"], "started");
 
     // Verify tmux has the right windows
-    let windows = get_window_names(&tp.name, "main");
+    let session = tmux::session_name(&tp.name, "main");
+    let windows = get_window_names(&tp.name, &session);
     assert_eq!(windows, vec!["editor", "server"]);
 }
 
@@ -170,7 +171,8 @@ async fn start_creates_session_with_no_windows() {
     assert!(resp.ok, "expected ok response, got: {:?}", resp.error);
 
     // Session exists with one default window
-    assert!(tmux::session_exists(&tp.name, "main"));
+    let session = tmux::session_name(&tp.name, "main");
+    assert!(tmux::session_exists(&tp.name, &session));
 }
 
 #[tokio::test]
@@ -193,8 +195,9 @@ async fn start_is_idempotent() {
 
     // Still only one session with the right windows
     let sessions = tmux::list_sessions(&tp.name).unwrap();
-    assert_eq!(sessions, vec!["main"]);
-    let windows = get_window_names(&tp.name, "main");
+    let expected_session = tmux::session_name(&tp.name, "main");
+    assert_eq!(sessions, vec![expected_session.clone()]);
+    let windows = get_window_names(&tp.name, &expected_session);
     assert_eq!(windows, vec!["editor"]);
 }
 
@@ -218,15 +221,18 @@ async fn start_discovers_worktree_branches() {
         .iter()
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
+    // Response contains branch names
     assert!(sessions.contains(&"main".to_string()));
     assert!(sessions.contains(&"feature-x".to_string()));
 
-    // Both sessions exist in tmux
-    assert!(tmux::session_exists(&tp.name, "main"));
-    assert!(tmux::session_exists(&tp.name, "feature-x"));
+    // Both tmux sessions exist (with project/branch naming)
+    let main_session = tmux::session_name(&tp.name, "main");
+    let feature_session = tmux::session_name(&tp.name, "feature-x");
+    assert!(tmux::session_exists(&tp.name, &main_session));
+    assert!(tmux::session_exists(&tp.name, &feature_session));
 
     // feature-x session points to its worktree directory
-    let dir = get_pane_dir(&tp.name, "feature-x:editor");
+    let dir = get_pane_dir(&tp.name, &format!("{feature_session}:editor"));
     assert_eq!(dir, canon(&wt_path));
 }
 
@@ -240,7 +246,8 @@ async fn start_working_directory_is_correct() {
     let resp = opera_lib::commands::project::handle_start(&payload, &app_state).await;
     assert!(resp.ok);
 
-    let dir = get_pane_dir(&tp.name, "main:editor");
+    let session = tmux::session_name(&tp.name, "main");
+    let dir = get_pane_dir(&tp.name, &format!("{session}:editor"));
     assert_eq!(dir, canon(&tp.root_dir));
 }
 

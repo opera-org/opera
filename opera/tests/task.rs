@@ -127,7 +127,8 @@ async fn create_task_creates_tmux_window() {
     assert_eq!(data["branch"], "main");
 
     // Verify tmux window exists
-    let windows = tmux::list_windows(&tp.name, "main").unwrap();
+    let session = tmux::session_name(&tp.name, "main");
+    let windows = tmux::list_windows(&tp.name, &session).unwrap();
     assert!(
         windows.contains(&"fix-bug".to_string()),
         "expected 'fix-bug' in windows: {:?}",
@@ -223,7 +224,8 @@ async fn remove_task_kills_window_and_removes_state() {
     assert!(resp.ok, "create failed: {:?}", resp.error);
 
     // Verify window exists
-    let windows = tmux::list_windows(&tp.name, "main").unwrap();
+    let session = tmux::session_name(&tp.name, "main");
+    let windows = tmux::list_windows(&tp.name, &session).unwrap();
     assert!(windows.contains(&"to-remove".to_string()));
 
     // Remove the task
@@ -239,7 +241,7 @@ async fn remove_task_kills_window_and_removes_state() {
     assert_eq!(data["status"], "removed");
 
     // Verify window is gone
-    let windows = tmux::list_windows(&tp.name, "main").unwrap();
+    let windows = tmux::list_windows(&tp.name, &session).unwrap();
     assert!(
         !windows.contains(&"to-remove".to_string()),
         "window should be removed, got: {:?}",
@@ -305,7 +307,8 @@ async fn tmux_list_windows_works() {
     let app_state = tp.app_state(config);
     tp.start_project(&app_state).await;
 
-    let windows = tmux::list_windows(&tp.name, "main").unwrap();
+    let session = tmux::session_name(&tp.name, "main");
+    let windows = tmux::list_windows(&tp.name, &session).unwrap();
     assert_eq!(windows, vec!["editor", "server"]);
 }
 

@@ -1,14 +1,29 @@
 # opera
 
-Development workflow orchestrator. Manages projects, branches, and tasks using git worktrees and tmux sessions so you can work on multiple branches simultaneously without context-switching overhead.
+Development workflow orchestrator. Manages projects, branches, and tasks using git worktrees and tmux sessions so you can work on multiple branches simultaneously without context-switching overhead. Includes a Telegram bot for remote development — create tasks, approve plans, and manage branches from your phone via AFK mode.
 
 ## Architecture
 
-Opera is a client/server system:
+Opera has three components that communicate via Unix sockets (NDJSON protocol):
 
-- **`opera-server`** — long-running daemon that manages state, tmux sessions, git worktrees, and handles all commands via a Unix socket
-- **`opera`** — CLI client that sends commands to the server and displays results
-- **`telegram-bot`** — optional Telegram integration for remote notifications and AFK/ATK mode
+```
+CLI (opera) ──unix socket──▶ Opera Server (opera-server)
+                                   │              │
+                             [state.json]    unix socket (bidirectional)
+                                   │              │
+                          tmux / git / claude      ▼
+                                            Telegram Bot (bun)
+                                                   │
+                                              [TG Bot API]
+```
+
+- **`opera`** — CLI client. Parses commands, sends to server, prints results.
+- **`opera-server`** — long-running daemon. Manages state, tmux sessions, git worktrees, Claude Code instances. Communicates with the Telegram bot via `bot.sock`.
+- **`telegram-bot`** — TypeScript/Bun Telegram bot. Forum topics per branch, task approval flow, inline keyboards. Communicates back to opera server via `opera.sock`.
+
+Communication is bidirectional:
+- **Server → Bot** (`bot.sock`): `project:create`, `branch:created`, `branch:removed`
+- **Bot → Server** (`opera.sock`): `claude:spawn`, `claude:stop`, `branch:create`, `branch:remove`
 
 ## Quick start
 
@@ -25,7 +40,15 @@ Binaries are placed in `opera/target/release/`:
 
 ### 2. Configure
 
-Create `~/.config/opera/opera.json`:
+Run the interactive setup wizard:
+
+```sh
+opera init
+```
+
+This walks you through project root, default branch, tmux windows, env files, and Claude permissions mode. Generates `~/.config/opera/opera.json`.
+
+Or create the config manually:
 
 ```json
 {
@@ -36,7 +59,8 @@ Create `~/.config/opera/opera.json`:
       "windows": ["claude", "editor", "shell"],
       "envFiles": [".env", ".env.local"]
     }
-  }
+  },
+  "botSocket": "~/.local/share/opera/bot.sock"
 }
 ```
 
@@ -47,12 +71,16 @@ Create `~/.config/opera/opera.json`:
 | `windows` | `["claude", "editor", "shell"]` | Tmux windows created per branch session |
 | `envFiles` | `[]` | Files copied from root into new worktrees |
 | `setupCommand` | `null` | Command to run after creating a worktree |
+| `claudeMode` | `"interactive"` | `"interactive"` or `"auto"` (dangerously skip permissions) |
+| `botSocket` | `"~/.local/share/opera/bot.sock"` | Path to Telegram bot's Unix socket |
 
 ### 3. Start the server
 
 ```sh
 opera-server
 ```
+
+The server auto-starts from the CLI if not running.
 
 ### 4. Use the CLI
 
@@ -66,11 +94,12 @@ opera myapp branch auth-refactor
 # List branches
 opera myapp branch ls
 
-# Get attach command for a branch
+# Attach to a branch session
 opera myapp auth-refactor start
 
-# Attach to a branch session
-tmux -L opera-myapp attach -t auth-refactor
+# Create a task and spawn Claude
+opera myapp auth-refactor task fix-login
+opera myapp auth-refactor fix-login claude
 
 # Remove a branch (fails if worktree is dirty)
 opera myapp auth-refactor remove
@@ -81,18 +110,86 @@ opera myapp auth-refactor remove --force
 
 Run `opera --help` for the full command reference, or `opera <project>` / `opera <project> <branch>` for contextual help.
 
+## Telegram integration
+
+The Telegram bot enables remote development when you're away from the keyboard.
+
+### Setup
+
+```sh
+cd telegram-bot
+bun install
+```
+
+Create `telegram-bot/.env`:
+
+```
+TG_BOT_TOKEN=your-bot-token
+TG_ALLOWED_USERS=your-telegram-user-id
+OPERA_SERVER_SOCKET_PATH=~/.local/share/opera/opera.sock
+```
+
+```sh
+bun run dev
+```
+
+### Deep link flow (project ↔ TG group linking)
+
+Each project maps to a Telegram supergroup with Forum Topics enabled:
+
+1. `opera afk` — sends `project:create` to the bot for each project
+2. Bot returns a deep link URL for unlinked projects
+3. Click the link → create/select a TG group → bot is added automatically
+4. Bot links the project to the group, syncs existing branches as forum topics
+
+### AFK mode
+
+```sh
+# Enter AFK mode — sync projects to Telegram
+opera afk
+
+# Return from AFK mode
+opera atk
+```
+
+`opera afk` registers all projects with the bot, syncs existing branches as forum topics, and prints deep links for any projects not yet linked to a TG group. The bot becomes the primary interface for approvals and feedback.
+
+### What the bot does
+
+- Creates a **Forum Topic** per branch in the project's TG group
+- Full task lifecycle: `/task <name> <prompt>` → planning → approval → execution → stage → commit → push
+- Iterative re-planning via freeform messages in the topic
+- Inline keyboards for approve/reject, stage, commit, push confirmations
+- On approval, sends `claude:spawn` to the opera server to start Claude
+- On cancel, sends `claude:stop` and optionally `branch:remove`
+- Graceful degradation: if opera server is down, TG state transitions still proceed
+
+### Bot commands
+
+| Command | Where | Description |
+|---------|-------|-------------|
+| `/task <name> <prompt>` | Group General | Create a task, start planning |
+| `/status` | DM or Group | Show project/task status |
+| `/plan` | Task topic | Show current plan |
+| `/output` | Task topic | Show last execution output |
+| `/cancel` | Task topic | Cancel task |
+| `/stage` | Task topic | Stage changes |
+| `/commit` | Task topic | Commit changes |
+| `/push` | Task topic | Push to remote |
+| `/help` | Anywhere | Command reference |
+
 ## CLI reference
 
 ### Static commands
 
-| Command | Status | Description |
-|---------|--------|-------------|
-| `opera init` | working | Interactive project setup |
-| `opera ls` | working | List all projects |
-| `opera afk` | working | Enter AFK mode — sync projects to Telegram, print deep links |
-| `opera atk` | working | Return from AFK mode |
-| `opera project init` | working | Add another project |
-| `opera project remove <name>` | working | Remove a project |
+| Command | Description |
+|---------|-------------|
+| `opera init` | Interactive project setup wizard |
+| `opera ls` | List all projects |
+| `opera afk` | Enter AFK mode — sync projects to Telegram |
+| `opera atk` | Return from AFK mode |
+| `opera project init` | Add another project |
+| `opera project remove <name>` | Remove a project |
 
 ### Dynamic commands (positional)
 
@@ -109,7 +206,7 @@ Run `opera --help` for the full command reference, or `opera <project>` / `opera
 |---------|-------------|
 | `opera <project> branch <name>` | Create a new branch (worktree + tmux) |
 | `opera <project> branch ls` | List branches |
-| `opera <project> <branch> start` | Get attach info for a branch |
+| `opera <project> <branch> start` | Attach to a branch session |
 | `opera <project> <branch> remove [--force\|-y]` | Remove a branch |
 
 **Task-level:**
@@ -137,9 +234,10 @@ When you create a branch with `opera myapp branch feature-x`:
 1. Creates a git worktree at `~/dev/myapp-feature-x/`
 2. Copies any configured env files into the worktree
 3. Creates a tmux session `feature-x` under the project's tmux socket
-4. You attach with `tmux -L opera-myapp attach -t feature-x`
+4. Notifies the Telegram bot (`branch:created`) — creates a forum topic if project is linked
+5. You attach with `tmux -L opera-myapp attach -t feature-x`
 
-Removing a branch tears down the tmux session and removes the git worktree. Use `--force` or `-y` to skip the dirty-worktree check.
+Removing a branch tears down the tmux session, removes the git worktree, and notifies the bot to close the forum topic. Use `--force` or `-y` to skip the dirty-worktree check.
 
 ## License
 

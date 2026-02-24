@@ -1,4 +1,5 @@
 import type { Bot } from "grammy";
+import type { BranchManager } from "../../branches/branch-manager.ts";
 import type { ProjectManager } from "../../projects/project-manager.ts";
 import type { OperaClient } from "../../socket/opera-client.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
@@ -23,6 +24,7 @@ function getProjectName(
 export function registerApproveCallbacks(
 	bot: Bot,
 	taskManager: TaskManager,
+	branchManager: BranchManager,
 	projectManager: ProjectManager,
 	operaClient: OperaClient,
 ): void {
@@ -160,6 +162,11 @@ export function registerApproveCallbacks(
 					`[opera] branchRemove failed for ${projectName}/${task.taskName}: ${result.error}`,
 				);
 			}
+		}
+
+		// Remove branch state if it exists
+		if (task.branchId) {
+			await branchManager.removeBranch(task.branchId);
 		}
 
 		try {
@@ -333,6 +340,11 @@ export function registerApproveCallbacks(
 		if (!["pushed", "cancelled", "failed"].includes(task.status)) {
 			task.status = "pushed";
 			taskManager.updateTask(task);
+		}
+
+		// Remove branch state if it exists
+		if (task.branchId) {
+			await branchManager.removeBranch(task.branchId);
 		}
 
 		try {

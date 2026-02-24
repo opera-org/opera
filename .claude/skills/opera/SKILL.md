@@ -225,8 +225,11 @@ Communication is **bidirectional** via Unix sockets:
 
 The bot handles:
 
-- Supergroups per project, forum topics per branch
+- Supergroups per project, forum topics per branch (BranchState)
+- Multiple tasks (Claude sessions) per branch, one active at a time
+- `/branch` in General → creates topic + branch. `/task` in topic → creates task within branch.
 - Task approval flow (plan → approve → execute → stage → commit → push)
+- Active task resolution: all topic commands operate on `branch.activeTaskId`
 - User feedback capture in forum topics
 - Reverse socket calls are non-blocking: if opera server is down, TG state transitions still proceed
 
@@ -238,16 +241,15 @@ The bot handles:
 
 ## Terminology
 
-The existing TG bot code uses different terms than the new Opera spec:
+The TG bot now uses the same terminology as the Opera CLI:
 
-| Opera Term | TG Bot Code Term | Description |
-|------------|-----------------|-------------|
-| **Branch** | Task | A unit of work with its own git branch and worktree |
-| **Task** | *(none)* | A Claude Code instance working on a subtask within a branch |
-| **Project** | Project | A codebase/repository (unchanged) |
+| Term | Opera CLI | TG Bot | Description |
+|------|-----------|--------|-------------|
+| **Project** | Project | Project | A codebase/repository. Maps to a TG supergroup. |
+| **Branch** | Branch (worktree + tmux session) | BranchState (forum topic) | A unit of work with its own git branch. |
+| **Task** | Task (tmux window + Claude) | TaskState (Claude session) | A Claude Code instance within a branch. Multiple per branch. |
 
-The Opera server maintains a mapping layer when communicating with the bot server. When sending
-`branch:sync` to the bot, it maps to the bot's task concept internally.
+`branch:created` on the server side creates a `BranchState` on the bot side. Tasks are created within branches via `/task` or freeform messages.
 
 ## Implementation Order
 
@@ -294,12 +296,13 @@ opera-org/main/
 │               ├── task.rs
 │               ├── afk.rs
 │               └── config.rs
-├── telegram-bot/               # Existing TS/Bun bot (unchanged)
+├── telegram-bot/               # TS/Bun Telegram bot
 │   ├── src/
 │   │   ├── index.ts
 │   │   ├── config.ts
 │   │   ├── bot/
 │   │   ├── socket/
+│   │   ├── branches/           # BranchState — one per forum topic
 │   │   ├── projects/
 │   │   ├── tasks/
 │   │   └── pipeline/

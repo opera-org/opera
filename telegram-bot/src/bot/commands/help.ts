@@ -9,10 +9,13 @@ const DM_HELP_TEXT = `*Opera TG Handler* — Commands:
 /help — Show this message
 
 *In a project group (General topic):*
-/task <name> <prompt> — Create a new task
-/status — List active tasks in this project
+/branch <name> <prompt> — Create a new branch (forum topic)
+/status — List active branches in this project
 
-*Inside a task topic:*
+*Inside a branch topic:*
+/task <name> <prompt> — Create a new task (Claude session)
+/tasks — List all tasks in this branch
+/switch <N> — Switch active task
 /plan — Show the current plan
 /output — Show the last execution output
 /gdiff — Show git diff of changes
@@ -20,18 +23,21 @@ const DM_HELP_TEXT = `*Opera TG Handler* — Commands:
 /stage — Stage changes (with confirmation)
 /commit — Commit changes (with confirmation)
 /push — Push to remote (with confirmation)
-/cancel — Cancel and discard task
+/cancel — Cancel the active task
 
 _Projects are managed via the opera CLI._`;
 
 const GROUP_HELP_TEXT = `*Opera TG Handler* — Commands:
 
 *General topic:*
-/task <name> <prompt> — Create a new task
-/status — List active tasks in this project
+/branch <name> <prompt> — Create a new branch (forum topic)
+/status — List active branches in this project
 /help — Show this message
 
-*Inside a task topic:*
+*Inside a branch topic:*
+/task <name> <prompt> — Create a new task (Claude session)
+/tasks — List all tasks in this branch
+/switch <N> — Switch active task
 /plan — Show the current plan
 /output — Show the last execution output
 /gdiff — Show git diff of changes
@@ -39,7 +45,7 @@ const GROUP_HELP_TEXT = `*Opera TG Handler* — Commands:
 /stage — Stage changes (with confirmation)
 /commit — Commit changes (with confirmation)
 /push — Push to remote (with confirmation)
-/cancel — Cancel and discard task`;
+/cancel — Cancel the active task`;
 
 export function registerHelpCommand(
 	bot: Bot,
@@ -79,7 +85,7 @@ export function registerHelpCommand(
 		}
 
 		return ctx.reply(
-			"Opera is active in this group. Use /task <name> <prompt> in the General topic to create a task.\n\nSend /help for all commands.",
+			"Opera is active in this group. Use /branch <name> <prompt> in the General topic to create a branch.\n\nSend /help for all commands.",
 		);
 	});
 }

@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import type { ProjectManager } from "../../projects/project-manager.ts";
+import type { BranchManager } from "../../branches/branch-manager.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
 
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
@@ -7,17 +7,19 @@ const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
 export function registerTaskCommand(
 	bot: Bot,
 	taskManager: TaskManager,
-	projectManager: ProjectManager,
+	branchManager: BranchManager,
 ): void {
 	bot.command("task", async (ctx) => {
-		if (ctx.chat?.type === "private") {
-			return ctx.reply("Use /task in a project group, not in DMs.");
+		const topicId = ctx.message?.message_thread_id;
+		if (!topicId) {
+			return ctx.reply(
+				"Use /task inside a branch topic to create a task.\nUse /branch in the General topic to create a new branch.",
+			);
 		}
 
-		if (ctx.message?.message_thread_id) {
-			return ctx.reply(
-				"Use /task in the General topic, not inside a task topic.",
-			);
+		const branch = branchManager.getBranchByTopicId(topicId);
+		if (!branch) {
+			return ctx.reply("No branch found for this topic.");
 		}
 
 		const text = ctx.message?.text ?? "";
@@ -25,7 +27,7 @@ export function registerTaskCommand(
 
 		if (!match) {
 			return ctx.reply(
-				"Usage: /task <name> <prompt>\n\nExample: /task fix-auth Fix the authentication bug in login.ts",
+				"Usage: /task <name> <prompt>\n\nExample: /task add-tests Write unit tests for the auth module",
 			);
 		}
 
@@ -35,47 +37,41 @@ export function registerTaskCommand(
 		// Validate task name
 		if (!SLUG_REGEX.test(taskName)) {
 			return ctx.reply(
-				"Task name must be a slug (lowercase letters, numbers, hyphens). Examples: fix-auth, add-login, bug-123",
+				"Task name must be a slug (lowercase letters, numbers, hyphens). Examples: add-tests, fix-bug, refactor-api",
 			);
 		}
 
-		// Check uniqueness
-		if (taskManager.getTaskByName(taskName)) {
+		// Check uniqueness within the branch
+		const existingTasks = branchManager.getTasksForBranch(branch.id);
+		if (existingTasks.some((t) => t.taskName === taskName)) {
 			return ctx.reply(
-				`Task "${taskName}" already exists. Choose a different name or /cancel the existing one.`,
+				`Task "${taskName}" already exists in this branch. Choose a different name or /cancel the existing one.`,
 			);
 		}
-
-		const chatId = ctx.chat.id;
-
-		// Optionally associate with project if group is linked
-		const project = projectManager.getProjectByChatId(chatId);
 
 		try {
-			// Create forum topic
-			const topic = await ctx.api.createForumTopic(chatId, taskName);
-			const topicId = topic.message_thread_id;
-
-			// Register task
+			// Create task within the branch
 			const task = await taskManager.createTask({
 				taskName,
 				prompt,
-				chatId,
-				topicId,
-				projectId: project?.id,
+				chatId: branch.chatId,
+				topicId: branch.topicId,
+				projectId: branch.projectId,
+				branchId: branch.id,
 			});
 
-			// Confirm in the new topic
-			await ctx.api.sendMessage(
-				chatId,
-				`Task *${taskName}* created.\n\nPrompt: ${prompt}`,
+			// Set as active task
+			branchManager.setActiveTask(branch.id, task.id);
+
+			await ctx.reply(
+				`Task *${taskName}* created and set as active.\n\nPrompt: ${prompt}`,
 				{
-					message_thread_id: topicId,
 					parse_mode: "Markdown",
+					message_thread_id: topicId,
 				},
 			);
 
-			// Start planning (pipeline stub will send mock output)
+			// Start planning
 			await taskManager.startPlanning(task.id);
 		} catch (err) {
 			console.error("Failed to create task:", err);

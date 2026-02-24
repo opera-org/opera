@@ -20,10 +20,15 @@
 - Install script
 
 **Telegram Bot (TypeScript/Bun):**
+- Branch/task hierarchy: forum topics per branch, multiple tasks (Claude sessions) per branch
+- `/branch <name> [prompt]` in General → creates forum topic + BranchState (+ initial task if prompt given)
+- `/task <name> <prompt>` in branch topic → creates new task within branch, sets as active
+- `/tasks` lists tasks with `[active]` marker, `/switch N` changes active task
 - Full task lifecycle state machine: `created → planning → plan_ready → approved → executing → executed → committed → pushed`
-- Forum topics per task, inline keyboards for approval/stage/commit/push
+- Active task resolution: `topicId → BranchState → activeTaskId → TaskState` (with legacy fallback)
+- Inline keyboards for approval/stage/commit/push
 - Iterative re-planning from any state via freeform messages
-- Non-destructive cancel flow (keep or delete topic)
+- Non-destructive cancel flow (keep or delete topic, auto-switch to remaining tasks)
 - Deep link guided flow for project ↔ group linking
 - Pending branches buffer (queued before group is linked, synced after)
 - Auth middleware, topic router, message splitting
@@ -32,8 +37,8 @@
 - `project:create` — creates pending project, returns deep link (server → bot)
 - `project:sync` — syncs tasks as forum topics (server → bot)
 - `project:remove` — soft-deletes project (server → bot)
-- `branch:created` — creates forum topic + task, or queues as pending (server → bot)
-- `branch:removed` — cancels task, deletes forum topic (server → bot)
+- `branch:created` — creates forum topic + BranchState, or queues as pending (server → bot)
+- `branch:removed` — cancels all tasks, removes branch, deletes forum topic (server → bot)
 - `claude:spawn` — spawn Claude on a task (bot → opera server)
 - `claude:stop` — stop Claude on a task (bot → opera server)
 - `branch:create` — create worktree + tmux session (bot → opera server)
@@ -50,10 +55,9 @@
 
 - Telegram auth in `opera init` — optional tdlib/userbot login for automated group creation
 - Real pipeline — `StubPipelineHandler` returns fake data with delays
-- Branch creation from TG (`/task` → opera server → creates branch/worktree/tmux, `opera atk` syncs locally)
+- Branch creation from TG (`/branch` → opera server → creates branch/worktree/tmux, `opera atk` syncs locally)
 - Pipeline interruption
 - Interactive prompts from Claude in TG
-- AFK deep link UX — clearer instructions for why/how to use the deep link
 - AFK tmux snapshot/restore (afk currently only syncs to TG, doesn't snapshot tmux state)
 - AFK executor Claude auto-spawn
 
@@ -118,7 +122,7 @@ The trigger for the entire TG-based remote development flow. `opera afk` sends `
 
 ### What's NOT yet implemented (future work)
 
-- Better deep link UX: explain clearly why the user needs to click the link and what it does (e.g. "Click to create a Telegram group for this project. The bot will be added automatically and you'll get forum topics for each branch.")
+- ~~Better deep link UX~~ — DONE: step-by-step instructions for group prep (Topics must be enabled), what the link does, and next steps
 - Tmux state snapshot/restore on afk enter/exit
 - Auto-spawning executor Claude sessions
 - Project-scoped AFK (`opera afk -p myapp`)
@@ -130,32 +134,47 @@ The trigger for the entire TG-based remote development flow. `opera afk` sends `
 
 The `StubPipelineHandler` needs to be replaced with a real implementation that uses Claude Code CLI in tmux windows.
 
+### Current bot architecture (important context for pipeline)
+
+The TG bot now uses a **branch/task hierarchy** that aligns with the Opera server:
+
+- **BranchState** = one per forum topic. Created by `/branch` in General topic or via `branch:created` socket event. Holds `activeTaskId`.
+- **TaskState** = Claude session within a branch. Created by `/task` in a branch topic, or by freeform message in topic. Has `branchId` linking to its branch. `chatId`/`topicId` are denormalized from the branch.
+- **Active task resolution**: all topic commands (`/plan`, `/output`, `/stage`, etc.) resolve via `branchManager.getActiveTaskForTopic(topicId)` → `topicId → BranchState → activeTaskId → TaskState`.
+- **Multiple tasks per branch**: `/tasks` lists them, `/switch N` changes active. Cancel auto-switches to remaining tasks.
+
+The real pipeline operates on **TaskState** (unchanged interface). It receives a task, runs Claude, and posts output to the task's topic. The branch layer is transparent to the pipeline — it only needs `task.chatId`, `task.topicId`, and the project/branch/task names for opera server commands.
+
 ### What needs to happen
 
 **Planning phase:**
-- Bot receives prompt (from `/task` or freeform message in topic)
+- Bot receives prompt (from `/task` in branch topic, or freeform message)
 - Pipeline tells opera server to spawn Claude in the branch's tmux window with the prompt
 - Claude generates a plan, outputs it
 - Pipeline captures output and sends it back to the forum topic
+- **Must call `taskManager.updateTask(task)` after setting `planOutput` and `status`** (see known issue below)
 - Shows approval keyboard
 
 **Execution phase:**
 - User approves in TG → bot tells opera server to continue/re-run Claude
 - Claude executes the plan
 - Output streamed/captured back to topic
+- **Must call `taskManager.updateTask(task)` after setting `executionOutput` and `status`**
 - Shows stage/commit/push flow
+
+### Known issue from stub pipeline
+
+The current `StubPipelineHandler` mutates `task.planOutput` and `task.status` directly on the task object but does NOT call `taskManager.updateTask(task)` to persist the changes. This means `/plan` and `/output` commands return "No plan available yet" even though the plan was sent as a message to the topic. The real pipeline **must** call `taskManager.updateTask(task)` after setting `planOutput`, `executionOutput`, and `status` — otherwise these fields won't be persisted or retrievable.
 
 ### Key design decisions needed
 
-- **How does the bot trigger execution?** Requires reverse socket (item #3) or the bot connecting to the opera server socket as a client
 - **How is output captured?** Options: Claude hooks (`Stop`/`Notification`), tmux capture-pane, log file tailing
 - **How does the bot know Claude is done?** The `Stop` hook fires `opera notify` — could be extended to also notify the bot
 - **Planning vs execution mode:** Does Claude get the full prompt once, or does it get "plan this" then separately "execute this plan"?
 
 ### Dependencies
 
-- Reverse socket (item #3) — bot needs to tell opera server "run Claude"
-- Or: the bot could directly call `opera <proj> <branch> <task> claude` via child process (simpler but couples bot to CLI)
+- Reverse socket (item #4) — DONE. Bot sends `claude:spawn`/`claude:stop` to opera server via `OperaClient`.
 
 ---
 
@@ -184,31 +203,32 @@ The bot connects to `opera.sock` as a client, sending NDJSON commands. This enab
 
 ---
 
-## 5. Branch creation from Telegram (`/task` → opera server)
+## 5. Branch creation from Telegram (`/branch` → opera server)
 
-During AFK mode, the user should be able to create new tasks from Telegram that result in real branches on the opera server.
+During AFK mode, the user should be able to create new branches from Telegram that result in real branches on the opera server.
 
 ### Flow
 
-1. User sends `/task fix-auth Implement OAuth2 login` in the project's TG group
-2. Bot creates the forum topic + task state (already works)
+1. User sends `/branch fix-auth Implement OAuth2 login` in the project's TG group (General topic)
+2. Bot creates the forum topic + BranchState + initial TaskState (already works locally)
 3. **NEW**: Bot sends `branch:create { project, branch: "fix-auth" }` to opera server via reverse socket
 4. Opera server creates git worktree + tmux session for `fix-auth`
-5. Pipeline proceeds (planning → approval → execution)
-6. When user runs `opera atk`, all branches/state created during AFK are already persisted — local tmux sessions exist and are ready to attach
+5. Pipeline proceeds (planning → approval → execution) on the initial task
+6. User can create additional tasks within the branch via `/task <name> <prompt>` in the topic
+7. When user runs `opera atk`, all branches/state created during AFK are already persisted — local tmux sessions exist and are ready to attach
 
 ### AFK-only vs always-on (confirm with human before implementing)
 
 **Current decision: AFK-only.** The bot only sends `branch:create` to the opera server when the server is in AFK mode. This keeps TG as a remote-only interface — when at the keyboard, branches are created via `opera <project> branch <name>`.
 
-**Alternative: always-on.** `/task` always creates a branch on the opera server regardless of AFK state. This would make TG a first-class interface even while the developer is at their desk. Upside: simpler (no AFK gate), useful for collaborators who only use TG. Downside: branches appearing locally while you're actively working could be surprising.
+**Alternative: always-on.** `/branch` always creates a branch on the opera server regardless of AFK state. This would make TG a first-class interface even while the developer is at their desk. Upside: simpler (no AFK gate), useful for collaborators who only use TG. Downside: branches appearing locally while you're actively working could be surprising.
 
-> **Before implementing, ask Arjun or Matcha:** Are we sticking with AFK-only, or should `/task` always create branches on the server regardless of AFK state?
+> **Before implementing, ask Arjun or Matcha:** Are we sticking with AFK-only, or should `/branch` always create branches on the server regardless of AFK state?
 
 ### Other considerations
 
-- The `branchCreate` method already exists in `OperaClient` — just needs to be wired into the `/task` command flow
-- Error handling: if opera server is down, the task still gets created in TG (graceful degradation), but no local branch. When opera server comes back up, need a sync mechanism.
+- The `branchCreate` method already exists in `OperaClient` — just needs to be wired into the `/branch` command flow
+- Error handling: if opera server is down, the branch still gets created in TG (graceful degradation), but no local branch. When opera server comes back up, need a sync mechanism.
 - `opera atk` sync: on ATK, opera server should verify its local state matches what the bot created during AFK (branches, tasks). May need a reconciliation step.
 
 ### Dependencies
@@ -281,15 +301,14 @@ During planning, Claude sometimes asks the user to choose between approaches. Th
 ## Priority Order
 
 1. **Real pipeline** (item 3) — replace stub with Claude Code CLI output streaming to TG
-2. **Branch creation from TG** (item 5) — `/task` in TG creates branch on opera server during AFK
-3. **AFK deep link UX** (item 2) — clearer instructions when printing deep links
-4. **Telegram auth** (item 1) — optional, unblocks automated group creation
-5. **AFK tmux snapshot/restore** (item 2) — save/restore tmux state on afk/atk
-6. **Pipeline interruption** (item 6) — `/stop` button during planning/executing
-7. **Topic deletion sync** (item 7) — cleanup/consistency
-8. **Interactive prompts** (item 8) — Claude's AskUserQuestion in TG
+2. **Branch creation from TG** (item 5) — `/branch` in TG creates branch on opera server during AFK
+3. **Telegram auth** (item 1) — optional, unblocks automated group creation
+4. **AFK tmux snapshot/restore** (item 2) — save/restore tmux state on afk/atk
+5. **Pipeline interruption** (item 6) — `/stop` button during planning/executing
+6. **Topic deletion sync** (item 7) — cleanup/consistency
+7. **Interactive prompts** (item 8) — Claude's AskUserQuestion in TG
 
-*Completed: `opera afk`/`opera atk` (item 2), reverse socket (item 4)*
+*Completed: `opera afk`/`opera atk` (item 2), reverse socket (item 4), branch/task architecture refactor, AFK deep link UX (item 2)*
 
 ---
 

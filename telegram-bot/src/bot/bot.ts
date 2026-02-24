@@ -1,9 +1,11 @@
 import { Bot } from "grammy";
+import type { BranchManager } from "../branches/branch-manager.ts";
 import type { Config } from "../config.ts";
 import type { ProjectManager } from "../projects/project-manager.ts";
 import type { OperaClient } from "../socket/opera-client.ts";
 import type { TaskManager } from "../tasks/task-manager.ts";
 import { registerApproveCallbacks } from "./commands/approve.ts";
+import { registerBranchCommand } from "./commands/branch.ts";
 import { registerCancelCommand } from "./commands/cancel.ts";
 import { registerCommitCommand } from "./commands/commit.ts";
 import { registerFilesCommand } from "./commands/files.ts";
@@ -14,7 +16,9 @@ import { registerPlanCommand } from "./commands/plan.ts";
 import { registerPushCommand } from "./commands/push.ts";
 import { registerStageCommand } from "./commands/stage.ts";
 import { registerStatusCommand } from "./commands/status.ts";
+import { registerSwitchCommand } from "./commands/switch.ts";
 import { registerTaskCommand } from "./commands/task.ts";
+import { registerTasksCommand } from "./commands/tasks.ts";
 import { registerChatMemberListener } from "./listeners/chat-member.ts";
 import { registerAuthMiddleware } from "./middleware/auth.ts";
 import { registerErrorHandler } from "./middleware/error-handler.ts";
@@ -23,6 +27,7 @@ import { registerTopicRouter } from "./middleware/topic-router.ts";
 export function createBot(
 	config: Config,
 	taskManager: TaskManager,
+	branchManager: BranchManager,
 	projectManager: ProjectManager,
 	operaClient: OperaClient,
 ): Bot {
@@ -38,25 +43,40 @@ export function createBot(
 
 	// Commands
 	registerHelpCommand(bot, projectManager);
-	registerTaskCommand(bot, taskManager, projectManager);
-	registerStatusCommand(bot, taskManager);
-	registerCommitCommand(bot, taskManager);
-	registerPushCommand(bot, taskManager);
-	registerCancelCommand(bot, taskManager, projectManager, operaClient);
-	registerStageCommand(bot, taskManager);
-	registerGdiffCommand(bot, taskManager);
-	registerPlanCommand(bot, taskManager);
-	registerOutputCommand(bot, taskManager);
-	registerFilesCommand(bot, taskManager);
+	registerBranchCommand(bot, branchManager, taskManager, projectManager);
+	registerTaskCommand(bot, taskManager, branchManager);
+	registerTasksCommand(bot, branchManager);
+	registerSwitchCommand(bot, branchManager);
+	registerStatusCommand(bot, branchManager, taskManager);
+	registerCommitCommand(bot, branchManager);
+	registerPushCommand(bot, branchManager);
+	registerCancelCommand(
+		bot,
+		taskManager,
+		branchManager,
+		projectManager,
+		operaClient,
+	);
+	registerStageCommand(bot, branchManager, taskManager);
+	registerGdiffCommand(bot, branchManager, taskManager);
+	registerPlanCommand(bot, branchManager);
+	registerOutputCommand(bot, branchManager);
+	registerFilesCommand(bot, branchManager, taskManager);
 
 	// Callback queries (inline keyboard buttons)
-	registerApproveCallbacks(bot, taskManager, projectManager, operaClient);
+	registerApproveCallbacks(
+		bot,
+		taskManager,
+		branchManager,
+		projectManager,
+		operaClient,
+	);
 
 	// Listeners
 	registerChatMemberListener(bot, projectManager);
 
 	// Topic router (must be after commands so commands take priority)
-	registerTopicRouter(bot, taskManager);
+	registerTopicRouter(bot, branchManager, taskManager);
 
 	return bot;
 }

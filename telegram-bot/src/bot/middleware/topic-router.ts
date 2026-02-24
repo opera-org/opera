@@ -1,9 +1,14 @@
 import type { Bot } from "grammy";
+import type { BranchManager } from "../../branches/branch-manager.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
 
 const BUSY_STATES = new Set(["planning", "approved", "executing"]);
 
-export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
+export function registerTopicRouter(
+	bot: Bot,
+	branchManager: BranchManager,
+	taskManager: TaskManager,
+): void {
 	bot.on("message:text", async (ctx, next) => {
 		const threadId = ctx.message.message_thread_id;
 		if (!threadId) return next(); // General topic, skip
@@ -11,10 +16,51 @@ export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
 		const text = ctx.message.text;
 		if (text.startsWith("/")) return next(); // Let command handlers take it
 
-		const task = taskManager.getTaskByTopicId(threadId);
-		if (!task) return next();
+		const branch = branchManager.getBranchByTopicId(threadId);
 
-		// If task was created from CLI (no prompt yet), use the message as prompt and start planning
+		// Legacy fallback: topic has no branch → old single-task-per-topic model
+		if (!branch) {
+			const legacyTask = taskManager.getTaskByTopicId(threadId);
+			if (!legacyTask) return next();
+
+			if (legacyTask.status === "created") {
+				legacyTask.prompt = text;
+				taskManager.updateTask(legacyTask);
+				await taskManager.startPlanning(legacyTask.id);
+				return;
+			}
+
+			if (BUSY_STATES.has(legacyTask.status)) {
+				await ctx.reply(
+					"Pipeline is working. Your message will not be processed right now.",
+					{ message_thread_id: threadId },
+				);
+				return;
+			}
+
+			await taskManager.replan(legacyTask.id, text);
+			return;
+		}
+
+		// Branch exists — resolve active task
+		const task = branchManager.getActiveTaskForTopic(threadId);
+
+		if (!task) {
+			// No active task — create one from the message (first message in branch topic)
+			const newTask = await taskManager.createTask({
+				taskName: branch.branchName,
+				prompt: text,
+				chatId: branch.chatId,
+				topicId: branch.topicId,
+				projectId: branch.projectId,
+				branchId: branch.id,
+			});
+			branchManager.setActiveTask(branch.id, newTask.id);
+			await taskManager.startPlanning(newTask.id);
+			return;
+		}
+
+		// If task was created from CLI (no prompt yet), use the message as prompt
 		if (task.status === "created") {
 			task.prompt = text;
 			taskManager.updateTask(task);
@@ -31,7 +77,7 @@ export function registerTopicRouter(bot: Bot, taskManager: TaskManager): void {
 			return;
 		}
 
-		// All other states (plan_ready, awaiting_changes, executed, committed, pushed, cancelled, failed) → replan
+		// All other states → replan the active task
 		await taskManager.replan(task.id, text);
 	});
 }

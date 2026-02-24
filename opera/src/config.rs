@@ -53,6 +53,9 @@ pub struct OperaConfig {
     #[serde(default = "default_socket_dir")]
     pub socket_dir: String,
 
+    #[serde(default = "default_bot_socket")]
+    pub bot_socket: String,
+
     #[serde(default)]
     pub telegram: Option<TelegramConfig>,
 
@@ -154,6 +157,7 @@ pub fn load_config() -> Result<OperaConfig> {
 
     // Expand tildes in paths
     config.socket_dir = expand_tilde(&config.socket_dir);
+    config.bot_socket = expand_tilde(&config.bot_socket);
     for project in config.projects.values_mut() {
         project.root = expand_tilde(&project.root);
     }

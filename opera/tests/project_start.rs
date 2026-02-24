@@ -67,6 +67,7 @@ impl TestProject {
         OperaConfig {
             projects,
             socket_dir: self._temp_dir.path().to_string_lossy().to_string(),
+            bot_socket: "/tmp/nonexistent-bot.sock".to_string(),
             telegram: None,
             log_level: opera_lib::config::LogLevel::Info,
         }
@@ -353,6 +354,7 @@ async fn list_returns_all_config_projects() {
     let config = OperaConfig {
         projects,
         socket_dir: tp._temp_dir.path().to_string_lossy().to_string(),
+        bot_socket: "/tmp/nonexistent-bot.sock".to_string(),
         telegram: None,
         log_level: opera_lib::config::LogLevel::Info,
     };

@@ -145,8 +145,7 @@ pub fn build_app_state(config: OperaConfig) -> Result<Arc<Mutex<AppState>>> {
 }
 
 pub async fn send_to_bot(config: &OperaConfig, command: &str, payload: &serde_json::Value) -> Result<crate::socket::SocketResponse> {
-    let tg = config.telegram.as_ref().context("No telegram config — cannot send to bot")?;
-    let socket_path = std::path::Path::new(&tg.bot_socket);
+    let socket_path = std::path::Path::new(&config.bot_socket);
     let request = crate::socket::SocketRequest {
         command: command.to_string(),
         payload: payload.clone(),

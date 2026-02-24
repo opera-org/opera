@@ -42,6 +42,7 @@ pub fn run_init_wizard() -> Result<()> {
     let opera_config = OperaConfig {
         projects,
         socket_dir: "~/.local/share/opera".to_string(),
+        bot_socket: "~/.local/share/opera/bot.sock".to_string(),
         telegram: None,
         log_level: LogLevel::Info,
     };

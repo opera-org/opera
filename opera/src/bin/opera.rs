@@ -148,14 +148,6 @@ async fn run() -> Result<()> {
 // Not-yet-implemented helpers
 // ---------------------------------------------------------------------------
 
-fn not_implemented(cmd: &str, tip: &str) -> Result<()> {
-    eprintln!("`opera {cmd}` is not yet implemented.");
-    if !tip.is_empty() {
-        eprintln!("  {tip}");
-    }
-    std::process::exit(2);
-}
-
 // ---------------------------------------------------------------------------
 // Static commands
 // ---------------------------------------------------------------------------
@@ -182,10 +174,18 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
             Ok(())
         }
         StaticCommand::Afk => {
-            not_implemented("afk", "")
+            let request = SocketRequest {
+                command: "afk:enter".to_string(),
+                payload: serde_json::json!({}),
+            };
+            send_and_print("afk:enter", request).await
         }
         StaticCommand::Atk => {
-            not_implemented("atk", "")
+            let request = SocketRequest {
+                command: "atk:enter".to_string(),
+                payload: serde_json::json!({}),
+            };
+            send_and_print("atk:enter", request).await
         }
         StaticCommand::Completions { shell } => {
             match shell.as_str() {
@@ -973,6 +973,39 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
 
             out.trim_end().to_string()
         }
+        "afk:enter" => {
+            let projects = data["projects"].as_array();
+            let mut out = String::from("Entering AFK mode.\n");
+
+            if let Some(projects) = projects {
+                for p in projects {
+                    let name = p["project"].as_str().unwrap_or("?");
+                    let status = p["status"].as_str().unwrap_or("unknown");
+                    match status {
+                        "active" => {
+                            out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked\n"));
+                        }
+                        "pending_group" => {
+                            let link = p["deepLink"].as_str().unwrap_or("");
+                            out.push_str(&format!("  \x1b[33m→\x1b[0m {name} — needs Telegram group\n"));
+                            if !link.is_empty() {
+                                out.push_str(&format!("    {link}\n"));
+                            }
+                        }
+                        "error" => {
+                            let err = p["error"].as_str().unwrap_or("unknown error");
+                            out.push_str(&format!("  \x1b[31m✗\x1b[0m {name} — {err}\n"));
+                        }
+                        _ => {
+                            out.push_str(&format!("  {name} — {status}\n"));
+                        }
+                    }
+                }
+            }
+
+            out.trim_end().to_string()
+        }
+        "atk:enter" => "Back at keyboard.".to_string(),
         // Fallback: pretty-printed JSON for unknown/future commands
         _ => serde_json::to_string_pretty(data).unwrap_or_else(|_| format!("{data}")),
     }

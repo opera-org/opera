@@ -983,7 +983,12 @@ fn format_response(command: &str, data: &serde_json::Value) -> String {
                     let status = p["status"].as_str().unwrap_or("unknown");
                     match status {
                         "active" => {
-                            out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked\n"));
+                            let synced = p["branchesSynced"].as_u64().unwrap_or(0);
+                            if synced > 0 {
+                                out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked ({synced} branch(es) synced)\n"));
+                            } else {
+                                out.push_str(&format!("  \x1b[32m✓\x1b[0m {name} — linked\n"));
+                            }
                         }
                         "pending_group" => {
                             let link = p["deepLink"].as_str().unwrap_or("");

@@ -3,6 +3,7 @@ import { loadConfig } from "./config.ts";
 import { StubPipelineHandler } from "./pipeline/stub.ts";
 import { ProjectManager } from "./projects/project-manager.ts";
 import { ProjectStore } from "./projects/project-store.ts";
+import { createOperaClient } from "./socket/opera-client.ts";
 import { SocketServer } from "./socket/server.ts";
 import { TaskManager } from "./tasks/task-manager.ts";
 import { TaskStore } from "./tasks/task-store.ts";
@@ -16,7 +17,8 @@ async function main() {
 	const taskManager = new TaskManager(taskStore, pipeline);
 	const projectManager = new ProjectManager(projectStore, taskManager);
 
-	const bot = createBot(config, taskManager, projectManager);
+	const operaClient = createOperaClient(config.OPERA_SERVER_SOCKET_PATH);
+	const bot = createBot(config, taskManager, projectManager, operaClient);
 
 	// Give the pipeline a way to send messages to topics
 	pipeline.setSendToTopic(async (chatId, topicId, text, options) => {

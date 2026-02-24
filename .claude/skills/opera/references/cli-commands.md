@@ -25,15 +25,13 @@ Interactive setup wizard for first-time configuration.
 opera init
 ```
 
-**Flow**:
-1. Prompt for project root directory
-2. Prompt for project name (default: directory name)
-3. Prompt for tmux windows (default: `["editor"]`)
-4. Prompt for Telegram bot token (optional)
-5. Prompt for Anthropic API key (optional)
-6. Write `~/.config/opera/opera.json`
-7. Start Opera Server daemon
-8. Start Bot Server daemon (if TG configured)
+**Flow** (grouped into sections with headers):
+1. **Project** — root directory, project name, default branch
+2. **tmux Windows** — confirm defaults (`claude, editor, shell`) or customize
+3. **Environment** — `.env` files to copy into worktrees (optional)
+4. **Claude** — permissions mode (`interactive` or `auto`)
+5. Write `~/.config/opera/opera.json`
+6. Print summary with next steps
 
 **Socket command**: None (runs locally, starts daemons directly).
 
@@ -50,12 +48,11 @@ opera project init my-new-app
 **Args**:
 - `name` (required): Project identifier (slug format: `[a-z0-9-]+`)
 
-**Interactive prompts**:
-- Root directory path
-- tmux windows list
-- `.env` copy patterns
-- Default branch name (default: `main`)
-- Telegram chat ID (optional)
+**Interactive prompts** (same sections as `opera init`):
+- Project root directory, name, default branch
+- tmux windows (confirm defaults or customize)
+- `.env` file patterns
+- Claude permissions mode
 
 **Socket command**: `project:init` with collected config.
 
@@ -95,7 +92,7 @@ opera my-app start
 
 **Behavior**:
 1. If tmux socket `opera-<project>` doesn't exist, create it with a session for the main branch
-2. Create configured windows (editor, dev-server, etc.) in the main session
+2. Create configured windows (default: claude, editor, shell) in the main session
 3. If other worktrees/branches exist, create sessions for those too
 4. Attach to the tmux socket
 

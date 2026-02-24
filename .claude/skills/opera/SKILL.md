@@ -121,7 +121,7 @@ Opera reads its config from `~/.config/opera/opera.json`. Minimal shape:
   "projects": {
     "my-app": {
       "rootDir": "~/.dev/my-app",
-      "windows": ["editor", "dev-server"],
+      "windows": ["claude", "editor", "shell"],
       "envCopyPatterns": [".env", ".env.local"],
       "defaultBranch": "main"
     }
@@ -149,17 +149,19 @@ Each project gets an isolated tmux **socket** (`tmux -L opera-<project>`). Withi
 
 - Each **branch** gets a tmux **session** (named after the branch)
 - Each **task** gets a tmux **window** within its branch's session
-- User-configured windows (editor, dev-server, tests) are also created per session
+- Configured windows (default: claude, editor, shell) are also created per session
 
 ```
 tmux -L opera-my-app          # project socket
 ├── session: main             # main branch session
+│   ├── window: claude
 │   ├── window: editor
-│   ├── window: dev-server
+│   ├── window: shell
 │   └── window: fix-login     # task window with Claude
 ├── session: auth-refactor    # branch session
+│   ├── window: claude
 │   ├── window: editor
-│   ├── window: dev-server
+│   ├── window: shell
 │   └── window: add-oauth     # task window with Claude
 ```
 

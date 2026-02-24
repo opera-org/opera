@@ -55,6 +55,9 @@ pub async fn handle_init(
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
+    let claude_mode: crate::config::ClaudePermissions = payload.get("claudeMode")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
 
     // Create project config
     let project_config = crate::config::ProjectConfig {
@@ -63,6 +66,7 @@ pub async fn handle_init(
         windows,
         env_files,
         setup_command: None,
+        claude_mode,
     };
 
     // Insert into config

@@ -283,8 +283,9 @@ pub async fn handle_claude_spawn(
         .unwrap_or_else(|| project_config.root.clone());
 
     // Spawn claude
+    let skip_permissions = project_config.claude_mode == crate::config::ClaudePermissions::Auto;
     let session = tmux::session_name(&project_name, &branch);
-    if let Err(e) = claude::spawn_claude(&project_name, &branch, &session, &task, &worktree_path, &task, false) {
+    if let Err(e) = claude::spawn_claude(&project_name, &branch, &session, &task, &worktree_path, &task, skip_permissions) {
         return SocketResponse::error(format!("Failed to spawn Claude: {e}"));
     }
 
@@ -292,7 +293,11 @@ pub async fn handle_claude_spawn(
     if let Some(ps) = app.state.projects.get_mut(&project_name) {
         if let Some(bs) = ps.branches.get_mut(&branch) {
             if let Some(ts) = bs.tasks.get_mut(&task) {
-                ts.mode = crate::state::ClaudeMode::Auto;
+                ts.mode = if skip_permissions {
+                    crate::state::ClaudeMode::Auto
+                } else {
+                    crate::state::ClaudeMode::Interactive
+                };
             }
         }
     }
@@ -301,11 +306,16 @@ pub async fn handle_claude_spawn(
         return SocketResponse::error(format!("Failed to persist state: {e}"));
     }
 
+    let attach = format!(
+        "tmux -L opera-{} attach -t {}:{}", project_name, session, task
+    );
+
     SocketResponse::success(serde_json::json!({
         "project": project_name,
         "branch": branch,
         "task": task,
         "status": "claude_spawned",
+        "attach": attach,
     }))
 }
 

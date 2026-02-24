@@ -10,13 +10,17 @@ pub fn spawn_claude(
     window: &str,
     worktree_path: &str,
     task_name: &str,
-    _auto_mode: bool,
+    skip_permissions: bool,
 ) -> Result<()> {
     // Write hooks config first so Claude picks it up on start
     write_hooks_config(worktree_path, project, branch, task_name)?;
 
     // Spawn claude via send-keys
-    let claude_cmd = "claude --dangerously-skip-permissions";
+    let claude_cmd = if skip_permissions {
+        "claude --dangerously-skip-permissions"
+    } else {
+        "claude"
+    };
     tmux::send_keys(project, session, window, claude_cmd)?;
 
     Ok(())

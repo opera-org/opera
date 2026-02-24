@@ -5,36 +5,36 @@ notifications and state tracking.
 
 ## Spawning Claude in tmux
 
-Claude Code is spawned via `tmux send-keys` into a task window:
+Claude Code is spawned via `tmux send-keys` into a task window. The permissions mode is
+configurable per project via `claudeMode` in `opera.json`:
+
+- `"interactive"` (default) — runs `claude` normally, asks for permissions
+- `"auto"` — runs `claude --dangerously-skip-permissions`
 
 ```rust
-fn spawn_claude(
+pub fn spawn_claude(
     project: &str,
     branch: &str,
-    task: &str,
-    worktree_path: &Path,
-    mode: ClaudeMode,
+    session: &str,
+    window: &str,
+    worktree_path: &str,
+    task_name: &str,
+    skip_permissions: bool,  // derived from project config's claude_mode
 ) -> Result<()> {
-    let target = format!("{}:{}", branch, task);
+    write_hooks_config(worktree_path, project, branch, task_name)?;
 
-    let claude_cmd = match mode {
-        ClaudeMode::Plan => "claude --dangerously-skip-permissions",
-        ClaudeMode::Execute => "claude --dangerously-skip-permissions",
-        ClaudeMode::Idle => return Ok(()),
+    let claude_cmd = if skip_permissions {
+        "claude --dangerously-skip-permissions"
+    } else {
+        "claude"
     };
-
-    // Send the claude command to the tmux window
-    tmux(project)
-        .args(["send-keys", "-t", &target, claude_cmd, "Enter"])
-        .status()?;
+    tmux::send_keys(project, session, window, claude_cmd)?;
 
     Ok(())
 }
 ```
 
-The difference between plan and execute mode is controlled by the initial prompt or
-configuration sent to Claude, not by different CLI flags. Both use
-`--dangerously-skip-permissions` for non-interactive operation in tmux.
+The `skip_permissions` flag is read from `ProjectConfig.claude_mode` in `handle_claude_spawn()`.
 
 ## Hooks Configuration
 

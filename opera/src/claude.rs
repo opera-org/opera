@@ -1,4 +1,6 @@
 use anyhow::{Context, Result};
+use shell_escape::escape;
+use std::borrow::Cow;
 use std::path::Path;
 
 use crate::tmux;
@@ -51,7 +53,9 @@ pub fn write_hooks_config(
 
     let hook_command = format!(
         "opera notify --project {} --branch {} --task {}",
-        project, branch, task
+        escape(Cow::Borrowed(project)),
+        escape(Cow::Borrowed(branch)),
+        escape(Cow::Borrowed(task)),
     );
     let hook_entry = serde_json::json!([{
         "matcher": "",

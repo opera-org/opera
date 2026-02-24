@@ -298,44 +298,43 @@ TASKS (my-app / auth-refactor)
 
 ### `opera afk`
 
-Enter AFK mode — sync state to Telegram for remote development.
+Enter AFK mode — sync projects to Telegram for remote development.
 
 ```
 opera afk
-opera afk -p my-app
-opera afk -p my-app -p side-project
 ```
 
-**Options**:
-- `-p, --project <name>`: Scope AFK to specific project(s). Can be repeated. If omitted, all
-  projects enter AFK mode.
-
 **Behavior**:
-1. Snapshot current tmux state
-2. Sync all (or scoped) projects to TG forum topics
-3. Spin up executor Claude per project
-4. Switch non-executor Claude sessions to plan mode
-5. Print confirmation with TG group links
+1. For each project in config, send `project:create` to bot (returns deep link if not yet linked)
+2. Sync existing non-default branches via `branch:created` (creates forum topics in linked groups)
+3. Set AFK flag in state with timestamp
+4. Print per-project status:
+   - Linked projects: "linked" with branch sync count
+   - Pending projects: deep link URL to click for group setup
+   - Unreachable bot: error message (non-fatal)
 
-**Socket command**: `afk:enter { projects? }`
+**Socket command**: `afk:enter {}`
+
+**Not yet implemented**: `-p` project scoping, tmux snapshot, executor auto-spawn, plan-only mode switch.
 
 ---
 
 ### `opera atk`
 
-Exit AFK mode — restore local development state.
+Exit AFK mode — clear AFK flag.
 
 ```
 opera atk
 ```
 
 **Behavior**:
-1. Restore tmux state from snapshot
-2. Disconnect TG sync flow
-3. Resume normal local workflow
-4. Print confirmation
+1. Clear AFK flag from state
+2. Persist state
+3. Print "Back at keyboard" confirmation
 
 **Socket command**: `atk:enter {}`
+
+**Not yet implemented**: tmux state restore, executor cleanup.
 
 ## Exit Codes
 

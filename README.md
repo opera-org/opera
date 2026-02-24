@@ -89,10 +89,10 @@ Run `opera --help` for the full command reference, or `opera <project>` / `opera
 |---------|--------|-------------|
 | `opera init` | working | Interactive project setup |
 | `opera ls` | working | List all projects |
-| `opera afk` | coming soon | Enter AFK mode |
-| `opera atk` | coming soon | Return from AFK mode |
+| `opera afk` | working | Enter AFK mode — sync projects to Telegram, print deep links |
+| `opera atk` | working | Return from AFK mode |
 | `opera project init` | working | Add another project |
-| `opera project remove <name>` | coming soon | Remove a project |
+| `opera project remove <name>` | working | Remove a project |
 
 ### Dynamic commands (positional)
 
@@ -101,7 +101,7 @@ Run `opera --help` for the full command reference, or `opera <project>` / `opera
 | Command | Description |
 |---------|-------------|
 | `opera <project> start` | Start project (tmux sessions for all branches) |
-| `opera <project> remove` | Remove a project *(coming soon)* |
+| `opera <project> remove` | Remove a project |
 
 **Branch-level:**
 

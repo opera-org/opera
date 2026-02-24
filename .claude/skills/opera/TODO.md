@@ -37,6 +37,7 @@
 
 ### What's NOT Built
 
+- Telegram auth in `opera init` — optional tdlib/userbot login for automated group creation
 - `opera afk` / `opera atk` — stubbed with `todo!()` in Rust
 - Real pipeline — `StubPipelineHandler` returns fake data with delays
 - Reverse socket (bot → opera server) — bot can't trigger execution
@@ -46,7 +47,47 @@
 
 ---
 
-## 1. `opera afk` / `opera atk` implementation
+## 1. Telegram auth in `opera init` (optional)
+
+An optional step in the init wizard where the user logs into Telegram via phone number + OTP. This enables **Path A (automated)** group creation — when `opera afk` runs, the system can automatically create supergroups, enable forum topics, and add the bot as admin with the right permissions. Without auth, the system falls back to **Path B (manual deep link)** which is already fully implemented.
+
+### Two paths for project ↔ group linking
+
+**Path A — Automated (requires TG auth):**
+`opera afk` → for each project, tdlib/userbot creates a supergroup → enables Topics → adds bot as admin (manage_topics, pin_messages, delete_messages) → project linked automatically
+
+**Path B — Manual deep link (no auth, current flow):**
+`opera afk` → sends `project:create` to bot → bot returns deep link → CLI prints it → user clicks → creates/selects group → adds bot → `/start@bot project` links it
+
+### What needs to happen
+
+1. **Add optional TG auth step to `opera init`** — after the Claude section, ask "Connect Telegram? (optional)" with a description of what it enables
+2. **If yes:** prompt for phone number → call TG API to send OTP → prompt for OTP code → store session/auth token securely
+3. **Store auth state** in config or a separate credentials file (NOT in `opera.json` — sensitive data)
+4. **tdlib or grammjs userbot client** — need a library that can act as a Telegram user (not bot). Options:
+   - `tdlib` (C++ lib with Rust bindings via `tdlib-rs` or `rust-tdlib`)
+   - `grammjs` / `gramme.rs` (MTProto implementation)
+   - Shell out to a Python/Node script that handles the userbot part
+5. **Group creation logic** — when `opera afk` detects auth is available and a project has no linked group:
+   - Create supergroup named after project (e.g. "Opera: myapp")
+   - Enable forum topics on the group
+   - Add the bot to the group as admin with required permissions
+   - Bot's `my_chat_member` handler picks it up and links the project automatically
+
+### Open questions
+
+- Which tdlib binding / MTProto library to use in Rust?
+- Where to store the session token? `~/.config/opera/telegram-session` or keychain?
+- Should the auth flow be in `opera init` only, or also available as `opera telegram auth`?
+- Should we support re-auth / logout?
+
+### Dependencies
+
+- None — this is a standalone auth flow. `opera afk` will check for auth and choose Path A or B accordingly.
+
+---
+
+## 2. `opera afk` / `opera atk` implementation
 
 The trigger for the entire TG-based remote development flow. Without `afk`, there's no way to initiate the bot ↔ server bridge (it's what sends `project:create` to the bot and returns the deep link).
 
@@ -77,7 +118,7 @@ The trigger for the entire TG-based remote development flow. Without `afk`, ther
 
 ---
 
-## 2. Real pipeline (replace stub with Claude Code CLI)
+## 3. Real pipeline (replace stub with Claude Code CLI)
 
 The `StubPipelineHandler` needs to be replaced with a real implementation that uses Claude Code CLI in tmux windows.
 
@@ -110,7 +151,7 @@ The `StubPipelineHandler` needs to be replaced with a real implementation that u
 
 ---
 
-## 3. Reverse socket (bot → opera server)
+## 4. Reverse socket (bot → opera server)
 
 Currently communication is one-way: opera server → bot. For the bot to trigger actions (approve → execute, cancel → remove branch), it needs to talk back.
 
@@ -148,7 +189,7 @@ Option A — bot connects to opera server socket. Add a `sendToOperaServer(comma
 
 ---
 
-## 4. Pipeline interruption (escape key equivalent)
+## 5. Pipeline interruption (escape key equivalent)
 
 In CLI Claude Code, pressing Escape interrupts the current operation. The TG bot needs an equivalent.
 
@@ -171,7 +212,7 @@ In CLI Claude Code, pressing Escape interrupts the current operation. The TG bot
 
 ---
 
-## 5. Topic deletion → branch removal sync (TG → Opera Server)
+## 6. Topic deletion → branch removal sync (TG → Opera Server)
 
 When a forum topic is deleted in Telegram, the corresponding branch should be cleaned up.
 
@@ -189,7 +230,7 @@ Telegram doesn't send webhooks for topic deletion. Simplest path:
 
 ---
 
-## 6. Interactive prompts in TG (Claude's AskUserQuestion equivalent)
+## 7. Interactive prompts in TG (Claude's AskUserQuestion equivalent)
 
 During planning, Claude sometimes asks the user to choose between approaches. The TG bot needs to support this.
 
@@ -210,12 +251,13 @@ During planning, Claude sometimes asks the user to choose between approaches. Th
 
 ## Priority Order
 
-1. **`opera afk`** — unblocks the TG integration flow
-2. **Reverse socket** — unblocks bot → server communication
+1. **Telegram auth** — optional, but unblocks automated group creation in `opera afk`
+2. **`opera afk`** — unblocks the TG integration flow (works with or without auth — deep link fallback)
 3. **Real pipeline** — makes the system actually useful
-4. **Pipeline interruption** — safety feature for real pipeline
-5. **Topic deletion sync** — cleanup/consistency
-6. **Interactive prompts** — polish
+4. **Reverse socket** — unblocks bot → server communication
+5. **Pipeline interruption** — safety feature for real pipeline
+6. **Topic deletion sync** — cleanup/consistency
+7. **Interactive prompts** — polish
 
 ---
 

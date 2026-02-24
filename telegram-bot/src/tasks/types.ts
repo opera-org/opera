@@ -19,6 +19,7 @@ export interface TaskState {
 	topicId: number;
 	status: TaskStatus;
 	projectId?: string;
+	branchId?: string;
 
 	// Pipeline session tracking (populated by real pipeline, undefined for stubs)
 	worktreePath?: string;

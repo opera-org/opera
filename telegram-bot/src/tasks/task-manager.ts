@@ -13,6 +13,7 @@ export class TaskManager {
 		chatId: number;
 		topicId: number;
 		projectId?: string;
+		branchId?: string;
 	}): Promise<TaskState> {
 		const task: TaskState = {
 			id: crypto.randomUUID(),
@@ -22,6 +23,7 @@ export class TaskManager {
 			topicId: params.topicId,
 			status: "created",
 			projectId: params.projectId,
+			branchId: params.branchId,
 			createdAt: Date.now(),
 			updatedAt: Date.now(),
 		};
@@ -143,6 +145,10 @@ export class TaskManager {
 
 	getActiveTasksByProjectId(projectId: string) {
 		return this.store.getActiveByProjectId(projectId);
+	}
+
+	getTasksByBranchId(branchId: string) {
+		return this.store.getActiveByBranchId(branchId);
 	}
 
 	updateTask(task: TaskState) {

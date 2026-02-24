@@ -157,7 +157,11 @@ opera atk
 ### What the bot does
 
 - Creates a **Forum Topic** per branch in the project's TG group
-- Full task lifecycle: `/task <name> <prompt>` → planning → approval → execution → stage → commit → push
+- Multiple **tasks** (Claude sessions) per branch, one active at a time
+- `/branch <name> [prompt]` in General → creates topic + branch (+ initial task if prompt given)
+- `/task <name> <prompt>` in branch topic → creates new task within the branch
+- `/tasks` lists tasks, `/switch N` changes active task
+- Full task lifecycle: planning → approval → execution → stage → commit → push
 - Iterative re-planning via freeform messages in the topic
 - Inline keyboards for approve/reject, stage, commit, push confirmations
 - On approval, sends `claude:spawn` to the opera server to start Claude
@@ -168,14 +172,17 @@ opera atk
 
 | Command | Where | Description |
 |---------|-------|-------------|
-| `/task <name> <prompt>` | Group General | Create a task, start planning |
-| `/status` | DM or Group | Show project/task status |
-| `/plan` | Task topic | Show current plan |
-| `/output` | Task topic | Show last execution output |
-| `/cancel` | Task topic | Cancel task |
-| `/stage` | Task topic | Stage changes |
-| `/commit` | Task topic | Commit changes |
-| `/push` | Task topic | Push to remote |
+| `/branch <name> [prompt]` | Group General | Create a branch topic (+ initial task if prompt given) |
+| `/task <name> <prompt>` | Branch topic | Create a new task within the branch |
+| `/tasks` | Branch topic | List tasks with active marker |
+| `/switch <N>` | Branch topic | Switch active task by number |
+| `/status` | DM or Group | Show project/branch status |
+| `/plan` | Branch topic | Show active task's current plan |
+| `/output` | Branch topic | Show active task's last execution output |
+| `/cancel` | Branch topic | Cancel active task |
+| `/stage` | Branch topic | Stage changes |
+| `/commit` | Branch topic | Commit changes |
+| `/push` | Branch topic | Push to remote |
 | `/help` | Anywhere | Command reference |
 
 ## CLI reference

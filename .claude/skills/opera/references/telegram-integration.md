@@ -10,16 +10,18 @@ The bot is a standalone process:
 ```
 Bot Server (bun run src/index.ts)
 ├── grammy Bot (TG API polling)
-│   ├── Commands: /task, /status, /plan, /output, /gdiff, /files, /stage, /commit, /push, /cancel, /help
+│   ├── Commands: /branch, /task, /tasks, /switch, /status, /plan, /output, /gdiff, /files, /stage, /commit, /push, /cancel, /help
 │   ├── Middleware: error-handler, auth, topic-router
 │   ├── Listeners: chat-member (auto-link on bot join)
 │   └── Callback queries: approve/reject/stage/commit/push keyboards
 ├── Socket Server (Unix socket, NDJSON)
 │   └── Commands: project:create, project:sync, project:remove, branch:created, branch:removed
 ├── Managers
+│   ├── BranchManager (branch lifecycle, active task resolution)
 │   ├── TaskManager (state machine: created → planning → ... → pushed/cancelled)
 │   └── ProjectManager (pending_group → active → removed)
 └── Stores (JSON file persistence)
+    ├── BranchStore → ./data/branches.json
     ├── TaskStore → ./data/tasks.json
     └── ProjectStore → ./data/projects.json
 ```
@@ -77,18 +79,17 @@ class OperaPipelineHandler implements PipelineHandler {
 ### Phase 4: AFK Mode Integration
 Full bidirectional sync during AFK mode (see afk-atk-mode.md).
 
-## Terminology Mapping
+## Terminology
 
-The Opera server maintains a mapping layer when communicating with the bot:
+The TG bot now uses the same terminology as the Opera CLI:
 
-| Opera concept | Bot concept | Notes |
-|--------------|------------|-------|
-| Branch | Task | A branch in Opera maps to a "task" in the bot (forum topic) |
-| Task | *(none)* | Claude Code instances don't have a direct TG concept |
-| Project | Project | Same concept, same name |
+| Term | Opera CLI | TG Bot | Description |
+|------|-----------|--------|-------------|
+| **Project** | Project | Project | A codebase/repository. Maps to a TG supergroup. |
+| **Branch** | Branch (worktree + tmux session) | BranchState (forum topic) | A unit of work with its own git branch. |
+| **Task** | Task (tmux window + Claude) | TaskState (Claude session) | A Claude Code instance within a branch. Multiple per branch. |
 
-When Opera sends `branch:sync { branchName: "auth-refactor" }` to the bot, the bot treats
-this as syncing a task with `taskName: "auth-refactor"`.
+`branch:created` on the server side creates a `BranchState` on the bot side. Tasks are created within branches via `/task` or freeform messages.
 
 ## Bot Socket Commands — Implemented
 
@@ -234,52 +235,49 @@ Each project maps to a Telegram **supergroup** with **forum topics** enabled:
 
 ```
 Supergroup: my-app (chatId: -1002345678901)
-├── General (default topic) — project-level commands (/task, /status)
-├── Topic: auth-refactor — branch-level commands (/plan, /approve, /commit, etc.)
-├── Topic: fix-payments — another branch
-└── Topic: ui-redesign — another branch
+├── General (default topic) — /branch, /status
+├── Topic: auth-refactor (BranchState) — /task, /tasks, /switch, /plan, /cancel, etc.
+│   ├── Task: auth-refactor [active] — planning
+│   └── Task: add-tests — executed
+├── Topic: fix-payments (BranchState)
+└── Topic: ui-redesign (BranchState)
 ```
+
+Each topic has one BranchState with an `activeTaskId`. Topic commands operate on the active task.
 
 ## Branch ↔ Forum Topic Sync
 
-Branches and forum topics are kept in sync bidirectionally. A branch in the CLI maps to a forum topic (task) in Telegram. Actions on either side are reflected on the other.
+Branches and forum topics are kept in sync bidirectionally. A branch in the CLI maps to a forum topic (BranchState) in Telegram. Tasks (Claude sessions) live within branches.
 
 ### CLI → TG (implemented)
 When branches are created/removed via the CLI (`opera <project> branch <name>`), the opera server notifies the bot via `branch:created` / `branch:removed` socket commands. The bot:
-- **Creates** a forum topic + task when a branch is created (if project is linked)
+- **Creates** a forum topic + BranchState when a branch is created (if project is linked). No task is created yet — the user types a message or uses `/task` to start work.
 - **Stores** branch names in `pendingBranches` if the project isn't linked yet — these are automatically synced as topics when the project gets linked
-- **Cancels** the task and deletes the forum topic when a branch is removed
+- **Cancels** all tasks, removes BranchState, and deletes the forum topic when a branch is removed
 - **Removes** from `pendingBranches` if the project isn't linked
 
 ### TG → CLI (future)
-Not yet implemented. When a user runs `/task <name> <prompt>` in TG, the bot will send a command to the opera server (via a reverse socket or HTTP endpoint) to create a branch + worktree + tmux session. When a user runs `/cancel` on a task topic, the bot will notify the opera server to remove the branch + worktree. This enables full bidirectional branch management — users can create and manage branches from either the CLI or Telegram.
+Not yet implemented. When a user runs `/branch <name> [prompt]` in TG, the bot will send `branch:create` to the opera server (via reverse socket) to create a worktree + tmux session. When a user runs `/cancel` on the last task + deletes the topic, the bot sends `branch:remove` to clean up. The reverse socket client (`OperaClient`) already exists — it just needs to be wired into the `/branch` command flow.
 
 ### Pipeline integration for CLI-created branches
-CLI-created branches enter the planning phase from Telegram. When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the topic-router picks it up (task status is `created`), sets the prompt, and calls `startPlanning()`. From there it follows the normal task lifecycle: `created → planning → plan_ready → approved → executing → ...`
+CLI-created branches enter the planning phase from Telegram. When a branch topic is created, the bot posts "Send a message here to start planning, or use /task to create a task." The user types their prompt in the topic, and the topic-router creates a task with the message as prompt and calls `startPlanning()`. From there it follows the normal task lifecycle: `created → planning → plan_ready → approved → executing → ...`
+
+Users can also create additional tasks within the branch via `/task <name> <prompt>` in the topic. `/tasks` lists all tasks, `/switch N` changes the active task.
 
 Currently this uses the stub pipeline. When the real pipeline is implemented, the same flow applies — the only difference is that the branch/worktree already exists (CLI created it), so the pipeline skips branch creation and goes straight to Claude Code planning in the existing worktree.
 
 ### Iterative re-planning
-Task topics behave like a continuous conversation. Users can type a freeform message at any point in the task lifecycle to trigger a new planning cycle:
+Branch topics behave like a continuous conversation. Users can type a freeform message at any point in the active task's lifecycle to trigger a new planning cycle:
 
+- **No active task** — message auto-creates a task with the message as prompt, planning starts
 - **Created** — message becomes the initial prompt, planning starts
 - **Planning / Approved / Executing** — bot replies "Pipeline is working" (message ignored)
 - **Plan ready / Awaiting changes / Executed / Committed / Pushed / Cancelled / Failed** — message is treated as feedback, triggers `replan()` which sets status to `planning` and calls `onTaskChangesRequested(task, feedback)`
 
 For terminal states (`pushed`, `cancelled`, `failed`), this reopens the task. The original `task.prompt` is preserved — the new message is additional feedback.
 
-## What Stays the Same
+## What Still Needs Work
 
-- Bot's own `.env` config
-- grammy bot framework
-- All existing commands and middleware
-- TaskStore / ProjectStore / TaskManager / ProjectManager
-- Callback query handling (approval flow)
-- Forum topic creation/management
-
-## What Changes Incrementally
-
-- Socket server gets new command handlers
-- StubPipelineHandler replaced with OperaPipelineHandler
-- Task creation can be triggered from either TG (`/task`) or Opera CLI
+- StubPipelineHandler replaced with real OperaPipelineHandler (Claude Code CLI in tmux)
+- Branch creation from TG — `/branch` sends `branch:create` to opera server
 - Bot receives status updates from Opera Server during Claude execution

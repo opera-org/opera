@@ -1,19 +1,21 @@
 import type { Bot } from "grammy";
-import type { TaskManager } from "../../tasks/task-manager.ts";
+import type { BranchManager } from "../../branches/branch-manager.ts";
 
 export function registerOutputCommand(
 	bot: Bot,
-	taskManager: TaskManager,
+	branchManager: BranchManager,
 ): void {
 	bot.command("output", async (ctx) => {
 		const topicId = ctx.message?.message_thread_id;
 		if (!topicId) {
-			return ctx.reply("This command must be used inside a task topic.");
+			return ctx.reply("This command must be used inside a branch topic.");
 		}
 
-		const task = taskManager.getTaskByTopicId(topicId);
+		const task = branchManager.getActiveTaskForTopic(topicId);
 		if (!task) {
-			return ctx.reply("No task found for this topic.");
+			return ctx.reply(
+				"No active task. Use /task <name> <prompt> to create one.",
+			);
 		}
 
 		if (!task.executionOutput) {

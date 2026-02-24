@@ -1,14 +1,21 @@
 import type { Api } from "grammy";
 import { syncConfirmKeyboard } from "../bot/keyboards.ts";
+import type { BranchManager } from "../branches/branch-manager.ts";
 import type { TaskManager } from "../tasks/task-manager.ts";
 import type { ProjectStore } from "./project-store.ts";
 import type { ProjectState } from "./types.ts";
 
 export class ProjectManager {
+	private branchManager: BranchManager | null = null;
+
 	constructor(
 		private store: ProjectStore,
 		private taskManager: TaskManager,
 	) {}
+
+	setBranchManager(branchManager: BranchManager): void {
+		this.branchManager = branchManager;
+	}
 
 	// ── Project Lifecycle ──
 
@@ -73,7 +80,7 @@ export class ProjectManager {
 		if (activeTasks.length === 0 && !hasPendingBranches) {
 			await api.sendMessage(
 				project.chatId,
-				"No active tasks to sync. Use /task <name> <prompt> in the General topic to create one.",
+				"No active tasks to sync. Use /branch <name> <prompt> in the General topic to create one.",
 			);
 			return;
 		}
@@ -148,25 +155,27 @@ export class ProjectManager {
 		// Create topics for any branches that were queued before the project was linked
 		const pendingBranches = project.pendingBranches ?? [];
 		for (const branchName of pendingBranches) {
-			// Skip if a task with this name already exists
-			const existing = this.taskManager.getActiveTaskByNameAndProject(
-				branchName,
-				projectId,
-			);
-			if (existing) continue;
+			// Skip if a branch with this name already exists
+			if (this.branchManager) {
+				const existing = this.branchManager.getBranchByName(branchName);
+				if (existing && existing.chatId === chatId) continue;
+			}
 
 			try {
 				const topic = await api.createForumTopic(chatId, branchName);
-				await this.taskManager.createTask({
-					taskName: branchName,
-					prompt: "Branch created via CLI",
-					chatId,
-					topicId: topic.message_thread_id,
-					projectId,
-				});
+
+				if (this.branchManager) {
+					this.branchManager.createBranch({
+						branchName,
+						chatId,
+						topicId: topic.message_thread_id,
+						projectId,
+					});
+				}
+
 				await api.sendMessage(
 					chatId,
-					`Branch <b>${branchName}</b> synced. Send a message here to start planning.`,
+					`Branch <b>${branchName}</b> synced. Send a message here to start planning, or use /task to create a task.`,
 					{
 						message_thread_id: topic.message_thread_id,
 						parse_mode: "HTML",
@@ -190,7 +199,7 @@ export class ProjectManager {
 		if (totalSynced > 0) {
 			await api.sendMessage(
 				chatId,
-				`Synced ${totalSynced} task(s). Use /task <name> <prompt> to create new ones.`,
+				`Synced ${totalSynced} item(s). Use /branch <name> <prompt> to create new branches.`,
 			);
 		}
 	}

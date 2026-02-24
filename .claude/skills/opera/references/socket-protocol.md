@@ -154,7 +154,7 @@ Marks a project as removed.
 
 ### `branch:created`
 
-Notifies the bot that a new branch (git worktree + tmux session) was created. The bot creates a forum topic and task for the branch.
+Notifies the bot that a new branch (git worktree + tmux session) was created. The bot creates a forum topic and BranchState for the branch.
 
 **Request:**
 ```json
@@ -183,14 +183,14 @@ Notifies the bot that a new branch (git worktree + tmux session) was created. Th
 ```
 
 **What the bot does:**
-- **Project linked (has chatId):** Creates a forum topic named after the branch, creates a task linked to the topic, and posts "Branch \<name\> is ready." in the topic. Idempotent — skips if a task with the same name already exists.
+- **Project linked (has chatId):** Creates a forum topic named after the branch, creates a BranchState linked to the topic, and posts "Send a message here to start planning, or use /task to create a task." No task is created yet — the user types a message or uses `/task` in the topic. Idempotent — skips if a branch with the same name already exists.
 - **Project not linked (no chatId):** Stores the branch name in `project.pendingBranches`. When the project gets linked to a group, all pending branches are synced as forum topics automatically.
 
 ---
 
 ### `branch:removed`
 
-Notifies the bot that a branch was removed. The bot cancels the associated task and closes the forum topic.
+Notifies the bot that a branch was removed. The bot cancels all associated tasks, removes the BranchState, and closes the forum topic.
 
 **Request:**
 ```json
@@ -214,7 +214,7 @@ Notifies the bot that a branch was removed. The bot cancels the associated task 
 ```
 
 **What the bot does:**
-- **Project linked (has chatId):** Finds the active task matching the branch name, cancels it, deletes the forum topic, and posts a notification in the General topic.
+- **Project linked (has chatId):** Finds the BranchState matching the branch name, cancels all tasks in the branch, removes the BranchState, deletes the forum topic, and posts a notification in the General topic.
 - **Project not linked (no chatId):** Removes the branch name from `project.pendingBranches`.
 
 ## Response format
@@ -250,7 +250,7 @@ The bot handles these error cases:
 4. CLI prints the deep link(s) for the user
 5. User clicks deep link → selects/creates a TG group → Telegram adds the bot
 6. Bot receives `/start@bot <projectName>` → links the project to that group
-7. Project is now active — users can use `/task` in the group
+7. Project is now active — users can use `/branch` in the group
 8. On subsequent `opera afk`, `project:create` returns `status: "active"` (idempotent)
 
 ### Automated group setup (future)
@@ -263,23 +263,26 @@ The bot handles these error cases:
 ### Branch lifecycle (CLI → TG)
 
 1. `opera <project> branch <name>` → opera server creates worktree + tmux
-2. Opera server sends `branch:created { projectName, branchName }` → bot creates forum topic + task (or stores in `pendingBranches` if project not linked)
+2. Opera server sends `branch:created { projectName, branchName }` → bot creates forum topic + BranchState (or stores in `pendingBranches` if project not linked)
 3. When project gets linked (deep link flow), all `pendingBranches` are synced as topics automatically
 4. `opera <project> <branch> remove` → opera server cleans up
-5. Opera server sends `branch:removed { projectName, branchName }` → bot cancels task + deletes topic (or removes from `pendingBranches`)
+5. Opera server sends `branch:removed { projectName, branchName }` → bot cancels all tasks, removes BranchState, deletes topic (or removes from `pendingBranches`)
 
 ### Branch lifecycle (TG → CLI, future)
 
-Not yet implemented. The `/task` command in TG will send a command to the opera server (via a reverse socket or HTTP) to create a branch + worktree + tmux session. `/cancel` will notify the opera server to remove the branch. This allows users to create and manage branches from either the CLI or Telegram, with both sides staying in sync.
+Not yet implemented. The `/branch` command in TG will send `branch:create` to the opera server (via reverse socket) to create a worktree + tmux session. `/cancel` on the last task + delete topic will send `branch:remove`. The `OperaClient` with `branchCreate`/`branchRemove` methods already exists — just needs to be wired into the `/branch` command.
 
 ### Pipeline integration for CLI-created branches
 
-When a branch topic is created, the bot posts "Send a message here to start planning." The user types their prompt in the topic, and the bot starts the planning pipeline. Currently uses the stub pipeline. When the real pipeline is implemented (Claude Code CLI in tmux), the same flow applies — the branch/worktree already exists, so it skips creation and goes straight to planning.
+When a branch topic is created, the bot posts "Send a message here to start planning, or use /task to create a task." The user types their prompt in the topic, and the topic-router auto-creates a task with the message as prompt and starts planning. Users can also create named tasks via `/task <name> <prompt>`.
+
+Currently uses the stub pipeline. When the real pipeline is implemented (Claude Code CLI in tmux), the same flow applies — the branch/worktree already exists, so it skips creation and goes straight to planning.
 
 ### Iterative re-planning
 
-Task topics behave like a continuous conversation. Users can type a freeform message at any point in the task lifecycle to start a new planning cycle:
+Branch topics behave like a continuous conversation. Users can type a freeform message at any point in the active task's lifecycle to start a new planning cycle:
 
+- **No active task** — message auto-creates a task with the message as prompt, planning starts
 - **Created** — message becomes the initial prompt, planning starts
 - **Planning / Approved / Executing** — bot replies "Pipeline is working" (message ignored)
 - **Plan ready / Awaiting changes / Executed / Committed / Pushed / Cancelled / Failed** — message is treated as feedback, triggers a new planning cycle via `replan()`
@@ -290,7 +293,7 @@ For terminal states (`pushed`, `cancelled`, `failed`), this effectively reopens 
 
 - The socket only exists while the bot is running. If the bot isn't running, `connect()` will fail with ENOENT. The opera server handles this gracefully (logs and continues).
 - The bot detects being added to groups via Telegram's `my_chat_member` update as a **fallback**. The primary linking mechanism is the `/start@bot <projectName>` deep link handler.
-- The supergroup **must have forum topics enabled** for `/task` to work. The deep link requests `can_manage_topics` admin permission.
+- The supergroup **must have forum topics enabled** for `/branch` to work. The deep link requests `can_manage_topics` admin permission.
 - One socket connection can send multiple commands (separated by newlines). The bot processes them sequentially per connection.
 - The opera server uses `send_to_bot` (synchronous) for `project:create` to capture the deep link response. For `branch:created`, `branch:removed`, and `project:sync`, it uses `notify_bot` (fire-and-forget, logs errors).
 - `project:create` and deep link flow are triggered by `opera afk`, not `opera start`. `project:start` is purely local (tmux + worktrees).

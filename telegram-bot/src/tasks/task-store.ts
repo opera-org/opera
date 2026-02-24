@@ -49,6 +49,14 @@ export class TaskStore {
 		return this.getActive().filter((t) => t.projectId === projectId);
 	}
 
+	getByBranchId(branchId: string): TaskState[] {
+		return this.getAll().filter((t) => t.branchId === branchId);
+	}
+
+	getActiveByBranchId(branchId: string): TaskState[] {
+		return this.getActive().filter((t) => t.branchId === branchId);
+	}
+
 	set(task: TaskState): void {
 		task.updatedAt = Date.now();
 		this.tasks.set(task.id, task);

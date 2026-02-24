@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Api } from "grammy";
+import type { BranchManager } from "../branches/branch-manager.ts";
 import type { ProjectManager } from "../projects/project-manager.ts";
 import type { TaskManager } from "../tasks/task-manager.ts";
 import type { SocketCommand, SocketResponse } from "./types.ts";
@@ -13,6 +14,7 @@ export class SocketServer {
 		private socketPath: string,
 		private projectManager: ProjectManager,
 		private taskManager: TaskManager,
+		private branchManager: BranchManager,
 		private api: Api,
 		private botUsername: string,
 	) {}
@@ -288,14 +290,11 @@ export class SocketServer {
 			};
 		}
 
-		// Project linked — create forum topic + task immediately
+		// Project linked — create forum topic + branch immediately
 		if (project.chatId) {
-			// Skip if a task with this name already exists
-			const existing = this.taskManager.getActiveTaskByNameAndProject(
-				payload.branchName,
-				project.id,
-			);
-			if (existing) {
+			// Skip if a branch with this name already exists
+			const existing = this.branchManager.getBranchByName(payload.branchName);
+			if (existing && existing.chatId === project.chatId) {
 				return { ok: true };
 			}
 
@@ -304,16 +303,15 @@ export class SocketServer {
 					project.chatId,
 					payload.branchName,
 				);
-				await this.taskManager.createTask({
-					taskName: payload.branchName,
-					prompt: "Branch created via CLI",
+				this.branchManager.createBranch({
+					branchName: payload.branchName,
 					chatId: project.chatId,
 					topicId: topic.message_thread_id,
 					projectId: project.id,
 				});
 				await this.api.sendMessage(
 					project.chatId,
-					`Branch <b>${payload.branchName}</b> synced. Send a message here to start planning.`,
+					`Branch <b>${payload.branchName}</b> synced. Send a message here to start planning, or use /task to create a task.`,
 					{
 						message_thread_id: topic.message_thread_id,
 						parse_mode: "HTML",
@@ -348,21 +346,33 @@ export class SocketServer {
 			};
 		}
 
-		// Project linked — cancel task + close forum topic
+		// Project linked — cancel all tasks, remove branch, close forum topic
 		if (project.chatId) {
-			const task = this.taskManager.getActiveTaskByNameAndProject(
-				payload.branchName,
-				project.id,
-			);
+			const branch = this.branchManager.getBranchByName(payload.branchName);
 
-			if (task) {
-				await this.taskManager.cancel(task.id);
+			if (branch) {
+				// removeBranch cancels all tasks
+				await this.branchManager.removeBranch(branch.id);
 
-				if (task.topicId) {
-					try {
-						await this.api.deleteForumTopic(project.chatId, task.topicId);
-					} catch {
-						// Topic may already be deleted — ignore
+				try {
+					await this.api.deleteForumTopic(project.chatId, branch.topicId);
+				} catch {
+					// Topic may already be deleted — ignore
+				}
+			} else {
+				// Legacy fallback: look for task by name
+				const task = this.taskManager.getActiveTaskByNameAndProject(
+					payload.branchName,
+					project.id,
+				);
+				if (task) {
+					await this.taskManager.cancel(task.id);
+					if (task.topicId) {
+						try {
+							await this.api.deleteForumTopic(project.chatId, task.topicId);
+						} catch {
+							// Topic may already be deleted — ignore
+						}
 					}
 				}
 			}

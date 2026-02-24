@@ -1,4 +1,6 @@
 import { createBot } from "./bot/bot.ts";
+import { BranchManager } from "./branches/branch-manager.ts";
+import { BranchStore } from "./branches/branch-store.ts";
 import { loadConfig } from "./config.ts";
 import { StubPipelineHandler } from "./pipeline/stub.ts";
 import { ProjectManager } from "./projects/project-manager.ts";
@@ -12,13 +14,22 @@ async function main() {
 	const config = loadConfig();
 
 	const taskStore = new TaskStore("./data/tasks.json");
+	const branchStore = new BranchStore("./data/branches.json");
 	const projectStore = new ProjectStore("./data/projects.json");
 	const pipeline = new StubPipelineHandler();
 	const taskManager = new TaskManager(taskStore, pipeline);
+	const branchManager = new BranchManager(branchStore, taskManager);
 	const projectManager = new ProjectManager(projectStore, taskManager);
+	projectManager.setBranchManager(branchManager);
 
 	const operaClient = createOperaClient(config.OPERA_SERVER_SOCKET_PATH);
-	const bot = createBot(config, taskManager, projectManager, operaClient);
+	const bot = createBot(
+		config,
+		taskManager,
+		branchManager,
+		projectManager,
+		operaClient,
+	);
 
 	// Give the pipeline a way to send messages to topics
 	pipeline.setSendToTopic(async (chatId, topicId, text, options) => {
@@ -36,6 +47,7 @@ async function main() {
 		config.OPERA_SOCKET_PATH,
 		projectManager,
 		taskManager,
+		branchManager,
 		bot.api,
 		me.username,
 	);

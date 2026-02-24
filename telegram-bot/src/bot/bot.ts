@@ -39,6 +39,10 @@ export function createBot(
 	// Auth middleware
 	if (config.TG_ALLOWED_USERS.length > 0) {
 		registerAuthMiddleware(bot, config.TG_ALLOWED_USERS);
+	} else {
+		console.warn(
+			"WARNING: TG_ALLOWED_USERS not set — bot is running without auth. Any Telegram user can send commands.",
+		);
 	}
 
 	// Commands

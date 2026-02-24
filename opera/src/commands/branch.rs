@@ -20,6 +20,12 @@ pub async fn handle_create(
         None => return SocketResponse::error("Missing 'branch' in payload"),
     };
 
+    if !crate::validate::is_valid_slug(&branch) {
+        return SocketResponse::error(format!(
+            "Invalid branch name '{branch}': must be a lowercase slug (a-z, 0-9, hyphens, must start/end with alphanumeric)"
+        ));
+    }
+
     let mut app = app_state.lock().await;
 
     // Validate project in config

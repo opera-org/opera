@@ -8,3 +8,4 @@ pub mod notify;
 pub mod socket;
 pub mod state;
 pub mod tmux;
+pub mod validate;

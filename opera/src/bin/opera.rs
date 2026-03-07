@@ -244,8 +244,11 @@ fn handle_reset() -> Result<()> {
 
     // 2. Kill opera-server if running
     eprintln!("Killing opera-server...");
+    let uid = std::process::Command::new("id").arg("-u").output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
     let _ = std::process::Command::new("pkill")
-        .args(["-f", "opera-server"])
+        .args(["-f", "-U", &uid, "opera-server"])
         .status();
     std::thread::sleep(std::time::Duration::from_millis(300));
 

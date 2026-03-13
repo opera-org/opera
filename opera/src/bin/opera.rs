@@ -35,7 +35,7 @@ const AFTER_HELP: &str = "\
   opera myapp auth-refactor start      Get attach command for branch
   opera myapp auth-refactor remove     Remove branch 'auth-refactor'
 
-\x1b[1;4mTip\x1b[0m: Run `opera <project>` or `opera <project> <branch>` for contextual help.";
+\x1b[1;4mTip\x1b[0m: Run `opera go` to interactively navigate and attach to any branch.";
 
 #[derive(Parser)]
 #[command(
@@ -59,6 +59,8 @@ enum StaticCommand {
     Status,
     /// Kill server, clear state, and restart fresh
     Reset,
+    /// Interactive project/branch navigator — select and attach
+    Go,
     /// Enter AFK mode
     Afk,
     /// Return from AFK mode
@@ -173,6 +175,7 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
             handle_reset()?;
             Ok(())
         }
+        StaticCommand::Go => handle_go().await,
         StaticCommand::Afk => {
             let request = SocketRequest {
                 command: "afk:enter".to_string(),
@@ -271,6 +274,184 @@ fn handle_reset() -> Result<()> {
     eprintln!("opera-server restarted.");
 
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Interactive navigator: `opera go`
+// ---------------------------------------------------------------------------
+
+async fn handle_go() -> Result<()> {
+    let cfg = config::load_config().context("Failed to load config")?;
+    let opera_state = opera_lib::state::load_state(&cfg).context("Failed to load state")?;
+
+    if cfg.projects.is_empty() {
+        anyhow::bail!("No projects configured. Run `opera init` first.");
+    }
+
+    // Build project list with metadata
+    let mut projects: Vec<(String, usize, bool)> = cfg
+        .projects
+        .keys()
+        .map(|name| {
+            let branch_count = opera_state
+                .projects
+                .get(name)
+                .map(|p| p.branches.len())
+                .unwrap_or(0);
+            let tmux_running = opera_lib::tmux::socket_exists(name);
+            (name.clone(), branch_count, tmux_running)
+        })
+        .collect();
+    projects.sort_by(|a, b| a.0.cmp(&b.0));
+
+    loop {
+        // Project selection (auto-select if only one)
+        let project_name = if projects.len() == 1 {
+            projects[0].0.clone()
+        } else {
+            match select_project(&projects)? {
+                Some(name) => name,
+                None => return Ok(()), // Ctrl+C / cancelled
+            }
+        };
+
+        // Auto-start project if tmux isn't running
+        if !opera_lib::tmux::socket_exists(&project_name) {
+            eprintln!("Starting project '{project_name}'...");
+            let path = socket_path()?;
+            ensure_server_running(&path)?;
+            let start_request = SocketRequest {
+                command: "project:start".to_string(),
+                payload: serde_json::json!({ "project": project_name }),
+            };
+            let response = send_command(&path, &start_request).await?;
+            if !response.ok {
+                let msg = response.error.as_deref().unwrap_or("Unknown error");
+                eprintln!("Failed to start project '{project_name}': {msg}");
+                if projects.len() == 1 {
+                    return Ok(());
+                }
+                continue;
+            }
+        }
+
+        // Reload state after potential start
+        let fresh_state = opera_lib::state::load_state(&cfg).context("Failed to reload state")?;
+
+        // Build branch list
+        let project_state = match fresh_state.projects.get(&project_name) {
+            Some(ps) => ps,
+            None => {
+                eprintln!("No state for project '{project_name}'.");
+                if projects.len() == 1 {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
+
+        let default_branch = cfg
+            .projects
+            .get(&project_name)
+            .map(|c| c.default_branch.as_str())
+            .unwrap_or("main");
+
+        let mut branches: Vec<(String, bool)> = project_state
+            .branches
+            .keys()
+            .map(|name| (name.clone(), name == default_branch))
+            .collect();
+        // Default branch first, then alphabetical
+        branches.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+
+        if branches.is_empty() {
+            eprintln!("No branches for project '{project_name}'.");
+            if projects.len() == 1 {
+                return Ok(());
+            }
+            continue;
+        }
+
+        // Auto-select if only one branch
+        let branch_name = if branches.len() == 1 {
+            branches[0].0.clone()
+        } else {
+            let show_back = projects.len() > 1;
+            match select_branch(&project_name, &branches, show_back)? {
+                Some(name) => name,
+                None => continue, // "Back" selected
+            }
+        };
+
+        // Attach via server
+        let request = SocketRequest {
+            command: "branch:start".to_string(),
+            payload: serde_json::json!({
+                "project": project_name,
+                "branch": branch_name,
+            }),
+        };
+        return send_and_attach("branch:start", request).await;
+    }
+}
+
+fn select_project(projects: &[(String, usize, bool)]) -> Result<Option<String>> {
+    let items: Vec<String> = projects
+        .iter()
+        .map(|(name, branches, tmux)| {
+            let tmux_label = if *tmux { "running" } else { "stopped" };
+            let branch_word = if *branches == 1 { "branch" } else { "branches" };
+            format!("{name}  ({branches} {branch_word}, tmux: {tmux_label})")
+        })
+        .collect();
+
+    let selection = dialoguer::Select::new()
+        .with_prompt("Select a project")
+        .items(&items)
+        .default(0)
+        .interact_opt()
+        .context("Selection cancelled")?;
+
+    match selection {
+        Some(idx) => Ok(Some(projects[idx].0.clone())),
+        None => Ok(None),
+    }
+}
+
+fn select_branch(
+    project_name: &str,
+    branches: &[(String, bool)],
+    show_back: bool,
+) -> Result<Option<String>> {
+    let mut items: Vec<String> = Vec::new();
+    let offset = if show_back {
+        items.push("← Back".to_string());
+        1
+    } else {
+        0
+    };
+
+    for (name, is_default) in branches {
+        if *is_default {
+            items.push(format!("{name}  (default)"));
+        } else {
+            items.push(name.clone());
+        }
+    }
+
+    let default_idx = offset; // First branch (after Back if present)
+    let selection = dialoguer::Select::new()
+        .with_prompt(format!("Select a branch in '{project_name}'"))
+        .items(&items)
+        .default(default_idx)
+        .interact_opt()
+        .context("Selection cancelled")?;
+
+    match selection {
+        Some(idx) if show_back && idx == 0 => Ok(None), // "Back"
+        Some(idx) => Ok(Some(branches[idx - offset].0.clone())),
+        None => Ok(None), // Ctrl+C / Esc
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -549,7 +730,7 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                                     "task": task,
                                 }),
                             };
-                            send_and_print("claude:spawn", request).await
+                            send_and_attach("claude:spawn", request).await
                         }
                         "stop" => {
                             let request = SocketRequest {

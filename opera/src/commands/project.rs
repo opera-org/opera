@@ -222,7 +222,7 @@ pub async fn handle_start(
         let prefix = format!("{}/", project_name);
         let branch_names: Vec<String> = sessions
             .iter()
-            .map(|s| s.strip_prefix(&prefix).unwrap_or(s).to_string())
+            .filter_map(|s| s.strip_prefix(&prefix).map(String::from))
             .collect();
         update_project_state(&mut app, &project_name, root_dir, &branch_names, &worktrees);
         if let Err(e) = app.persist() {
@@ -296,6 +296,11 @@ fn update_project_state(
 
     project.status = ProjectStatus::Active;
     project.tmux_socket = Some(format!("opera-{project_name}"));
+
+    // Remove branches that no longer have tmux sessions
+    let session_set: std::collections::HashSet<&str> =
+        sessions.iter().map(|s| s.as_str()).collect();
+    project.branches.retain(|name, _| session_set.contains(name.as_str()));
 
     for branch in sessions {
         let session = tmux::session_name(project_name, branch);

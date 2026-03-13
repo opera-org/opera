@@ -179,6 +179,8 @@ opera atk
 | `/status` | DM or Group | Show project/branch status |
 | `/plan` | Branch topic | Show active task's current plan |
 | `/output` | Branch topic | Show active task's last execution output |
+| `/gdiff` | Branch topic | Show git diff |
+| `/files` | Branch topic | List changed files |
 | `/cancel` | Branch topic | Cancel active task |
 | `/stage` | Branch topic | Stage changes |
 | `/commit` | Branch topic | Commit changes |
@@ -193,6 +195,9 @@ opera atk
 |---------|-------------|
 | `opera init` | Interactive project setup wizard |
 | `opera ls` | List all projects |
+| `opera go` | Interactive project/branch navigator — select and attach |
+| `opera status` | Show system status dashboard |
+| `opera reset` | Kill server, clear state, and restart fresh |
 | `opera afk` | Enter AFK mode — sync projects to Telegram |
 | `opera atk` | Return from AFK mode |
 | `opera project init` | Add another project |
@@ -213,6 +218,7 @@ opera atk
 |---------|-------------|
 | `opera <project> branch <name>` | Create a new branch (worktree + tmux) |
 | `opera <project> branch ls` | List branches |
+| `opera <project> prune [--force]` | Remove branches merged into default branch |
 | `opera <project> <branch> start` | Attach to a branch session |
 | `opera <project> <branch> remove [--force\|-y]` | Remove a branch |
 
@@ -223,7 +229,7 @@ opera atk
 | `opera <project> <branch> task <name>` | Create a task |
 | `opera <project> <branch> task ls` | List tasks |
 | `opera <project> <branch> <task> remove` | Remove a task |
-| `opera <project> <branch> <task> claude` | Spawn Claude on a task |
+| `opera <project> <branch> <task> claude` | Spawn Claude on a task and attach |
 | `opera <project> <branch> <task> stop` | Stop Claude on a task |
 
 ## How it works

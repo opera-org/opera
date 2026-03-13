@@ -730,7 +730,7 @@ async fn resolve_dynamic_command(raw_args: &[String]) -> Result<()> {
                                     "task": task,
                                 }),
                             };
-                            send_and_print("claude:spawn", request).await
+                            send_and_attach("claude:spawn", request).await
                         }
                         "stop" => {
                             let request = SocketRequest {

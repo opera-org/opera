@@ -297,6 +297,11 @@ fn update_project_state(
     project.status = ProjectStatus::Active;
     project.tmux_socket = Some(format!("opera-{project_name}"));
 
+    // Remove branches that no longer have tmux sessions
+    let session_set: std::collections::HashSet<&str> =
+        sessions.iter().map(|s| s.as_str()).collect();
+    project.branches.retain(|name, _| session_set.contains(name.as_str()));
+
     for branch in sessions {
         let session = tmux::session_name(project_name, branch);
         let wt_path = worktrees

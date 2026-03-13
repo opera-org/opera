@@ -222,7 +222,7 @@ pub async fn handle_start(
         let prefix = format!("{}/", project_name);
         let branch_names: Vec<String> = sessions
             .iter()
-            .map(|s| s.strip_prefix(&prefix).unwrap_or(s).to_string())
+            .filter_map(|s| s.strip_prefix(&prefix).map(String::from))
             .collect();
         update_project_state(&mut app, &project_name, root_dir, &branch_names, &worktrees);
         if let Err(e) = app.persist() {

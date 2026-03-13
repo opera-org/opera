@@ -193,6 +193,7 @@ opera atk
 |---------|-------------|
 | `opera init` | Interactive project setup wizard |
 | `opera ls` | List all projects |
+| `opera go` | Interactive project/branch navigator — select and attach |
 | `opera afk` | Enter AFK mode — sync projects to Telegram |
 | `opera atk` | Return from AFK mode |
 | `opera project init` | Add another project |

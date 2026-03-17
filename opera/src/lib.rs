@@ -7,5 +7,6 @@ pub mod init;
 pub mod notify;
 pub mod socket;
 pub mod state;
+pub mod stream;
 pub mod tmux;
 pub mod validate;

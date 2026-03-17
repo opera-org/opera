@@ -2,6 +2,7 @@ import { createBot } from "./bot/bot.ts";
 import { BranchManager } from "./branches/branch-manager.ts";
 import { BranchStore } from "./branches/branch-store.ts";
 import { loadConfig } from "./config.ts";
+import { RealPipelineHandler } from "./pipeline/real.ts";
 import { StubPipelineHandler } from "./pipeline/stub.ts";
 import { ProjectManager } from "./projects/project-manager.ts";
 import { ProjectStore } from "./projects/project-store.ts";
@@ -12,17 +13,37 @@ import { TaskStore } from "./tasks/task-store.ts";
 
 async function main() {
 	const config = loadConfig();
+	const pipelineMode = process.env.PIPELINE_MODE ?? "real";
 
 	const taskStore = new TaskStore("./data/tasks.json");
 	const branchStore = new BranchStore("./data/branches.json");
 	const projectStore = new ProjectStore("./data/projects.json");
-	const pipeline = new StubPipelineHandler();
-	const taskManager = new TaskManager(taskStore, pipeline);
+	const operaClient = createOperaClient(config.OPERA_SERVER_SOCKET_PATH);
+
+	// Start with a stub pipeline — we'll swap to real after managers are created
+	const stubPipeline = new StubPipelineHandler();
+	const taskManager = new TaskManager(taskStore, stubPipeline);
 	const branchManager = new BranchManager(branchStore, taskManager);
 	const projectManager = new ProjectManager(projectStore, taskManager);
 	projectManager.setBranchManager(branchManager);
 
-	const operaClient = createOperaClient(config.OPERA_SERVER_SOCKET_PATH);
+	// Choose pipeline based on PIPELINE_MODE env var
+	const pipeline =
+		pipelineMode === "stub"
+			? stubPipeline
+			: new RealPipelineHandler(
+					operaClient,
+					taskManager,
+					branchManager,
+					projectManager,
+				);
+
+	if (pipelineMode !== "stub") {
+		taskManager.setPipeline(pipeline);
+	}
+
+	console.log(`[pipeline] Using ${pipelineMode} pipeline handler`);
+
 	const bot = createBot(
 		config,
 		taskManager,

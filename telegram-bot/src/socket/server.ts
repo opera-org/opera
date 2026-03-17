@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Api } from "grammy";
+import { approvalKeyboard, confirmStageKeyboard } from "../bot/keyboards.ts";
+import { StreamingMessage, StreamingRegistry } from "../bot/streaming.ts";
 import type { BranchManager } from "../branches/branch-manager.ts";
 import type { ProjectManager } from "../projects/project-manager.ts";
 import type { TaskManager } from "../tasks/task-manager.ts";
@@ -9,6 +11,7 @@ import type { SocketCommand, SocketResponse } from "./types.ts";
 
 export class SocketServer {
 	private server: Server | null = null;
+	private streamingRegistry = new StreamingRegistry();
 
 	constructor(
 		private socketPath: string,
@@ -113,6 +116,10 @@ export class SocketServer {
 				return this.handleBranchCreated(msg.payload);
 			case "branch:removed":
 				return this.handleBranchRemoved(msg.payload);
+			case "task:stream":
+				return this.handleTaskStream(msg.payload);
+			case "task:completed":
+				return this.handleTaskCompleted(msg.payload);
 			default:
 				return {
 					ok: false,
@@ -397,6 +404,151 @@ export class SocketServer {
 			branches.splice(idx, 1);
 			project.pendingBranches = branches.length > 0 ? branches : undefined;
 			this.projectManager.updateProject(project);
+		}
+
+		return { ok: true };
+	}
+
+	/**
+	 * Resolve a task by project name + branch name + task name.
+	 * Looks through branches in the project's chat to find matching task.
+	 */
+	private resolveTaskByNames(
+		projectName: string,
+		branchName: string,
+		taskName: string,
+	) {
+		const project = this.projectManager.getProjectByName(projectName);
+		if (!project?.chatId) return undefined;
+
+		const branch = this.branchManager.getBranchByName(branchName);
+		if (!branch || branch.chatId !== project.chatId) return undefined;
+
+		// Find task in branch by name
+		const tasks = this.taskManager.getTasksByBranchId(branch.id);
+		return tasks.find((t) => t.taskName === taskName);
+	}
+
+	private async handleTaskStream(payload: {
+		project: string;
+		branch: string;
+		task: string;
+		text: string;
+	}): Promise<SocketResponse> {
+		const task = this.resolveTaskByNames(
+			payload.project,
+			payload.branch,
+			payload.task,
+		);
+		if (!task) {
+			return { ok: false, error: "Task not found" };
+		}
+
+		// Get or create streaming session for this task
+		let streaming = this.streamingRegistry.get(task.id);
+		if (!streaming) {
+			streaming = new StreamingMessage(this.api, task.chatId, task.topicId);
+			this.streamingRegistry.set(task.id, streaming);
+		}
+
+		await streaming.update(payload.text);
+		return { ok: true };
+	}
+
+	private async handleTaskCompleted(payload: {
+		project: string;
+		branch: string;
+		task: string;
+		phase: string;
+		output: string;
+		sessionId: string;
+		error?: string;
+	}): Promise<SocketResponse> {
+		const task = this.resolveTaskByNames(
+			payload.project,
+			payload.branch,
+			payload.task,
+		);
+		if (!task) {
+			return { ok: false, error: "Task not found" };
+		}
+
+		const streaming = this.streamingRegistry.get(task.id);
+		this.streamingRegistry.delete(task.id);
+
+		if (payload.error) {
+			// Pipeline failed
+			task.status = "failed";
+			task.error = payload.error;
+			task.updatedAt = Date.now();
+			this.taskManager.updateTask(task);
+
+			const errorText = `Pipeline failed: ${payload.error}`;
+			if (streaming) {
+				await streaming.finalize(errorText);
+			} else {
+				await this.api
+					.sendMessage(task.chatId, errorText, {
+						message_thread_id: task.topicId,
+					})
+					.catch(() => {});
+			}
+
+			return { ok: true };
+		}
+
+		if (payload.phase === "plan") {
+			task.planOutput = payload.output;
+			task.plannerSessionId = payload.sessionId;
+			task.status = "plan_ready";
+			task.updatedAt = Date.now();
+			this.taskManager.updateTask(task);
+
+			if (streaming) {
+				await streaming.finalize(payload.output, approvalKeyboard(task.id));
+			} else {
+				await this.api
+					.sendMessage(task.chatId, payload.output, {
+						message_thread_id: task.topicId,
+						parse_mode: "Markdown",
+						reply_markup: approvalKeyboard(task.id),
+					})
+					.catch(() => {});
+			}
+		} else if (payload.phase === "execute") {
+			task.executionOutput = payload.output;
+			task.executorSessionId = payload.sessionId;
+			task.status = "executed";
+			task.updatedAt = Date.now();
+			this.taskManager.updateTask(task);
+
+			if (streaming) {
+				await streaming.finalize(payload.output);
+			} else {
+				await this.api
+					.sendMessage(task.chatId, payload.output, {
+						message_thread_id: task.topicId,
+						parse_mode: "Markdown",
+					})
+					.catch(() => {});
+			}
+
+			// Notify user about interactive mode
+			await this.api
+				.sendMessage(
+					task.chatId,
+					"Send a message to continue (executes directly), or use /plan <msg> to re-enter plan mode.",
+					{ message_thread_id: task.topicId },
+				)
+				.catch(() => {});
+
+			// Auto-prompt stage
+			await this.api
+				.sendMessage(task.chatId, "Stage all changed files?", {
+					message_thread_id: task.topicId,
+					reply_markup: confirmStageKeyboard(task.id),
+				})
+				.catch(() => {});
 		}
 
 		return { ok: true };

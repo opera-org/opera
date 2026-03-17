@@ -47,7 +47,13 @@ export function createBot(
 
 	// Commands
 	registerHelpCommand(bot, projectManager);
-	registerBranchCommand(bot, branchManager, taskManager, projectManager);
+	registerBranchCommand(
+		bot,
+		branchManager,
+		taskManager,
+		projectManager,
+		operaClient,
+	);
 	registerTaskCommand(bot, taskManager, branchManager);
 	registerTasksCommand(bot, branchManager);
 	registerSwitchCommand(bot, branchManager);
@@ -63,7 +69,7 @@ export function createBot(
 	);
 	registerStageCommand(bot, branchManager, taskManager);
 	registerGdiffCommand(bot, branchManager, taskManager);
-	registerPlanCommand(bot, branchManager);
+	registerPlanCommand(bot, branchManager, taskManager);
 	registerOutputCommand(bot, branchManager);
 	registerFilesCommand(bot, branchManager, taskManager);
 

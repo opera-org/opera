@@ -88,6 +88,35 @@ export class StubPipelineHandler implements PipelineHandler {
 		});
 	}
 
+	async onContinueExecution(task: TaskState, prompt: string): Promise<void> {
+		await this.send(
+			task,
+			`Continuing with: "${prompt}"\n\nExecuting directly (interactive mode)...`,
+		);
+		await delay(2000);
+
+		const mockOutput = [
+			`**Continuation complete for: ${task.taskName}**`,
+			"",
+			`**Prompt:** ${prompt}`,
+			"",
+			"**Changes made:**",
+			"- Applied requested changes directly",
+			"",
+			"*(This is a stub continuation. Real pipeline will resume Claude session.)*",
+		].join("\n");
+
+		task.executionOutput = mockOutput;
+		task.status = "executed";
+
+		await this.send(task, mockOutput, { parse_mode: "Markdown" });
+
+		await this.onFiles(task);
+		await this.send(task, "Stage all changed files?", {
+			reply_markup: confirmStageKeyboard(task.id),
+		});
+	}
+
 	async onTaskChangesRequested(
 		task: TaskState,
 		feedback: string,

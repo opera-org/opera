@@ -22,8 +22,8 @@ CLI (opera) ──unix socket──▶ Opera Server (opera-server)
 - **`telegram-bot`** — TypeScript/Bun Telegram bot. Forum topics per branch, task approval flow, inline keyboards. Communicates back to opera server via `opera.sock`.
 
 Communication is bidirectional:
-- **Server → Bot** (`bot.sock`): `project:create`, `branch:created`, `branch:removed`
-- **Bot → Server** (`opera.sock`): `claude:spawn`, `claude:stop`, `branch:create`, `branch:remove`
+- **Server → Bot** (`bot.sock`): `project:create`, `branch:created`, `branch:removed`, `task:stream`, `task:completed`
+- **Bot → Server** (`opera.sock`): `claude:spawn`, `claude:stop`, `claude:spawn-plan`, `claude:spawn-execute`, `branch:create`, `branch:remove`, `git:diff`, `git:files`, `git:stage`, `git:commit`, `git:push`
 
 ## Quick start
 
@@ -32,6 +32,9 @@ Communication is bidirectional:
 ```sh
 cd opera
 cargo build --release
+
+# Or install to ~/.cargo/bin for PATH access (required for TG pipeline):
+cargo install --path opera
 ```
 
 Binaries are placed in `opera/target/release/`:
@@ -127,7 +130,10 @@ Create `telegram-bot/.env`:
 TG_BOT_TOKEN=your-bot-token
 TG_ALLOWED_USERS=your-telegram-user-id
 OPERA_SERVER_SOCKET_PATH=~/.local/share/opera/opera.sock
+PIPELINE_MODE=real
 ```
+
+> `PIPELINE_MODE=stub` can be used for testing with mock data.
 
 ```sh
 bun run dev
@@ -158,14 +164,13 @@ opera atk
 
 - Creates a **Forum Topic** per branch in the project's TG group
 - Multiple **tasks** (Claude sessions) per branch, one active at a time
-- `/branch <name> [prompt]` in General → creates topic + branch (+ initial task if prompt given)
-- `/task <name> <prompt>` in branch topic → creates new task within the branch
-- `/tasks` lists tasks, `/switch N` changes active task
-- Full task lifecycle: planning → approval → execution → stage → commit → push
-- Iterative re-planning via freeform messages in the topic
-- Inline keyboards for approve/reject, stage, commit, push confirmations
-- On approval, sends `claude:spawn` to the opera server to start Claude
-- On cancel, sends `claude:stop` and optionally `branch:remove`
+- `/branch <name> [prompt]` in General → creates branch (worktree + tmux + forum topic), starts planning if prompt given
+- Two-phase pipeline: **plan** (Claude reads code, proposes changes) → **approve** → **execute** (Claude makes changes with full permissions)
+- Real-time **streaming** of Claude's output to TG messages (edit-in-place)
+- **Interactive mode** after execution: send follow-up messages to continue without re-approval
+- `/plan <msg>` to re-enter plan mode when you want read-only analysis first
+- Full git flow via TG: `/files`, `/gdiff`, `/stage`, `/commit`, `/push`
+- Conventional commit messages auto-generated from task prompt (feat/fix/docs/refactor prefix)
 - Graceful degradation: if opera server is down, TG state transitions still proceed
 
 ### Bot commands
@@ -177,7 +182,7 @@ opera atk
 | `/tasks` | Branch topic | List tasks with active marker |
 | `/switch <N>` | Branch topic | Switch active task by number |
 | `/status` | DM or Group | Show project/branch status |
-| `/plan` | Branch topic | Show active task's current plan |
+| `/plan [msg]` | Branch topic | No args: show plan. With message: force plan mode (read-only, requires approval) |
 | `/output` | Branch topic | Show active task's last execution output |
 | `/gdiff` | Branch topic | Show git diff |
 | `/files` | Branch topic | List changed files |
@@ -251,6 +256,20 @@ When you create a branch with `opera myapp branch feature-x`:
 5. You attach with `tmux -L opera-myapp attach -t feature-x`
 
 Removing a branch tears down the tmux session, removes the git worktree, and notifies the bot to close the forum topic. Use `--force` or `-y` to skip the dirty-worktree check.
+
+### Telegram pipeline flow
+
+When you create a branch from Telegram with `/branch fix-auth Fix the login bug`:
+
+1. Bot tells opera server to create the branch (worktree + tmux session)
+2. Claude Code spawns in the task's tmux window in **plan mode** (`--allowedTools Read,Glob,Grep`)
+3. Output streams to the TG topic in real-time (server polls `.ndjson` file every 2s)
+4. Plan appears with Approve / Request Changes / Cancel buttons
+5. On **Approve**: Claude re-runs with `--resume` and full permissions, makes the changes
+6. After execution: send follow-up messages to iterate (interactive mode, no approval needed)
+7. When done: `/stage` → `/commit` → `/push` — all executed on the real worktree
+
+Use `/plan <message>` to switch back to plan mode when you want Claude to analyze before making changes.
 
 ## License
 

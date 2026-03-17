@@ -1,5 +1,6 @@
 import type { Bot } from "grammy";
 import type { BranchManager } from "../../branches/branch-manager.ts";
+import { generateCommitMessage } from "../formatting.ts";
 import { confirmCommitKeyboard } from "../keyboards.ts";
 
 export function registerCommitCommand(
@@ -27,7 +28,7 @@ export function registerCommitCommand(
 		}
 
 		const branch = task.branchName ?? `task/${task.taskName}`;
-		const commitMsg = `task(${task.taskName}): ${task.prompt.slice(0, 72)}`;
+		const commitMsg = generateCommitMessage(task.prompt);
 
 		const summary = [
 			"*Commit summary:*",

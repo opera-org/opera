@@ -7,6 +7,11 @@ export class TaskManager {
 		private pipeline: PipelineHandler,
 	) {}
 
+	/** Swap the pipeline handler (used to switch from stub to real after construction). */
+	setPipeline(pipeline: PipelineHandler): void {
+		this.pipeline = pipeline;
+	}
+
 	async createTask(params: {
 		taskName: string;
 		prompt: string;
@@ -60,6 +65,14 @@ export class TaskManager {
 		task.status = "planning";
 		this.store.set(task);
 		await this.pipeline.onTaskChangesRequested(task, feedback);
+	}
+
+	async continueExecution(taskId: string, prompt: string): Promise<void> {
+		const task = this.store.get(taskId);
+		if (!task) return;
+		task.status = "executing";
+		this.store.set(task);
+		await this.pipeline.onContinueExecution(task, prompt);
 	}
 
 	async replan(taskId: string, feedback: string): Promise<void> {

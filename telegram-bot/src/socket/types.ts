@@ -38,12 +38,37 @@ export interface BranchRemovedCommand {
 	};
 }
 
+export interface TaskStreamCommand {
+	command: "task:stream";
+	payload: {
+		project: string;
+		branch: string;
+		task: string;
+		text: string;
+	};
+}
+
+export interface TaskCompletedCommand {
+	command: "task:completed";
+	payload: {
+		project: string;
+		branch: string;
+		task: string;
+		phase: "plan" | "execute";
+		output: string;
+		sessionId: string;
+		error?: string;
+	};
+}
+
 export type SocketCommand =
 	| ProjectCreateCommand
 	| ProjectSyncCommand
 	| ProjectRemoveCommand
 	| BranchCreatedCommand
-	| BranchRemovedCommand;
+	| BranchRemovedCommand
+	| TaskStreamCommand
+	| TaskCompletedCommand;
 
 // ── Outgoing commands (bot → opera server) ──
 
@@ -82,11 +107,65 @@ export interface BranchRemoveCommand {
 	};
 }
 
+export interface ClaudeSpawnPlanCommand {
+	command: "claude:spawn-plan";
+	payload: {
+		project: string;
+		branch: string;
+		task: string;
+		prompt: string;
+		sessionId?: string;
+	};
+}
+
+export interface ClaudeSpawnExecuteCommand {
+	command: "claude:spawn-execute";
+	payload: {
+		project: string;
+		branch: string;
+		task: string;
+		sessionId: string;
+		prompt?: string;
+	};
+}
+
+export interface GitDiffCommand {
+	command: "git:diff";
+	payload: { project: string; branch: string };
+}
+
+export interface GitFilesCommand {
+	command: "git:files";
+	payload: { project: string; branch: string };
+}
+
+export interface GitStageCommand {
+	command: "git:stage";
+	payload: { project: string; branch: string };
+}
+
+export interface GitCommitCommand {
+	command: "git:commit";
+	payload: { project: string; branch: string; message: string };
+}
+
+export interface GitPushCommand {
+	command: "git:push";
+	payload: { project: string; branch: string };
+}
+
 export type OutgoingSocketCommand =
 	| ClaudeSpawnCommand
 	| ClaudeStopCommand
+	| ClaudeSpawnPlanCommand
+	| ClaudeSpawnExecuteCommand
 	| BranchCreateCommand
-	| BranchRemoveCommand;
+	| BranchRemoveCommand
+	| GitDiffCommand
+	| GitFilesCommand
+	| GitStageCommand
+	| GitCommitCommand
+	| GitPushCommand;
 
 // ── Responses (bot → opera server) ──
 

@@ -26,8 +26,7 @@ export function registerTasksCommand(
 		const lines = [`Tasks for <b>${branch.branchName}</b>:`, ""];
 		for (let i = 0; i < tasks.length; i++) {
 			const task = tasks[i] as (typeof tasks)[number];
-			const active =
-				task.id === branch.activeTaskId ? " <b>[active]</b>" : "";
+			const active = task.id === branch.activeTaskId ? " <b>[active]</b>" : "";
 			lines.push(
 				`${i + 1}. <code>${task.taskName}</code>${active} — ${task.status}`,
 			);

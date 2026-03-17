@@ -87,9 +87,24 @@ async fn stream_watcher(
         tokio::select! {
             _ = cancel.cancelled() => break,
             _ = interval.tick() => {
+                // Check file size before reading (50 MB limit)
+                const MAX_FILE_SIZE: u64 = 50 * 1024 * 1024;
+                match tokio::fs::metadata(&output_path).await {
+                    Ok(m) if m.len() > MAX_FILE_SIZE => {
+                        eprintln!(
+                            "[stream] Output file {} exceeds {} MB limit, stopping watcher",
+                            output_path.display(),
+                            MAX_FILE_SIZE / (1024 * 1024),
+                        );
+                        break;
+                    }
+                    Err(_) => continue, // File doesn't exist yet
+                    _ => {}
+                }
+
                 let content = match tokio::fs::read_to_string(&output_path).await {
                     Ok(c) => c,
-                    Err(_) => continue, // File doesn't exist yet or read error
+                    Err(_) => continue, // Read error
                 };
 
                 if content.len() <= last_pos {
@@ -97,10 +112,18 @@ async fn stream_watcher(
                 }
 
                 let new_content = &content[last_pos..];
-                last_pos = content.len();
+
+                // Only process up to the last complete newline to avoid
+                // parsing partial lines mid-write
+                let last_newline = match new_content.rfind('\n') {
+                    Some(pos) => pos,
+                    None => continue, // No complete line yet
+                };
+                let complete = &new_content[..=last_newline];
+                last_pos += last_newline + 1;
 
                 // Parse stream-json lines and extract text
-                for line in new_content.lines() {
+                for line in complete.lines() {
                     let line = line.trim();
                     if line.is_empty() {
                         continue;

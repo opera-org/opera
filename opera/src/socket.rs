@@ -98,6 +98,15 @@ pub async fn start_server(
     let listener = UnixListener::bind(socket_path)
         .with_context(|| format!("Failed to bind socket at {}", socket_path.display()))?;
 
+    // Restrict socket to owner-only access
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(0o600);
+        std::fs::set_permissions(socket_path, perms)
+            .with_context(|| format!("Failed to set socket permissions on {}", socket_path.display()))?;
+    }
+
     eprintln!("opera-server listening on {}", socket_path.display());
 
     loop {

@@ -91,7 +91,9 @@ pub fn spawn_claude_headless(
     );
 
     // The script: run Claude with output to file, then send completion via opera notify.
-    // We pipe a synthetic hook payload (with session_id from the output) to opera notify.
+    // We pipe a minimal hook payload with the cwd — the notify handler reads the output
+    // file itself and extracts the session_id via parse_stream_output in Rust.
+    let escaped_cwd = worktree_path.replace('\\', "\\\\").replace('"', "\\\"");
     let cmd_parts: Vec<String> = vec![
         "#!/bin/sh".to_string(),
         format!("claude {} \\\n  > {} 2>&1",
@@ -99,14 +101,9 @@ pub fn spawn_claude_headless(
             escape(Cow::Borrowed(output_file)),
         ),
         String::new(),
-        "# Extract session_id from the result line of the output".to_string(),
         format!(
-            "SESSION_ID=$(grep '\"type\":\"result\"' {} | head -1 | sed 's/.*\"session_id\":\"\\([^\"]*\\)\".*/\\1/')",
-            escape(Cow::Borrowed(output_file)),
-        ),
-        format!(
-            "echo '{{\"hook_event_name\":\"Stop\",\"session_id\":\"'\"$SESSION_ID\"'\",\"cwd\":\"{}\"}}' | {}",
-            worktree_path.replace('\'', "'\\''"),
+            "echo '{{\"hook_event_name\":\"Stop\",\"cwd\":\"{}\"}}' | {}",
+            escaped_cwd,
             notify_cmd,
         ),
     ];

@@ -236,6 +236,32 @@ fn send_pipeline_completion(
         }
     };
 
+    // Reject paths containing ".." to prevent path traversal
+    if output_file.contains("..") {
+        eprintln!("[notify] Suspicious path rejected: {output_file}");
+        return;
+    }
+
+    // Check file size before reading (50 MB limit)
+    const MAX_OUTPUT_SIZE: u64 = 50 * 1024 * 1024;
+    match std::fs::metadata(&output_file) {
+        Ok(m) if m.len() > MAX_OUTPUT_SIZE => {
+            eprintln!(
+                "[notify] Output file {} exceeds {} MB limit, skipping",
+                output_file,
+                MAX_OUTPUT_SIZE / (1024 * 1024),
+            );
+            send_completion_to_server(project, branch, task, phase, "", "unknown", Some("Output file too large"));
+            return;
+        }
+        Err(e) => {
+            eprintln!("[notify] Cannot stat output file {output_file}: {e}");
+            send_completion_to_server(project, branch, task, phase, "", "unknown", Some(&format!("Cannot stat output: {e}")));
+            return;
+        }
+        _ => {}
+    }
+
     // Read and parse the output file
     let (output_text, file_session_id) = match std::fs::read_to_string(&output_file) {
         Ok(content) => crate::stream::parse_stream_output(&content),

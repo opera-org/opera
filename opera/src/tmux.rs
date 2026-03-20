@@ -1,7 +1,19 @@
 use anyhow::{Context, Result};
 use std::process::Command;
 
-use crate::config::WindowEntry;
+use crate::config::{resolve_editor_command, WindowEntry};
+
+/// Resolve the command for a window, handling the "editor" special case.
+fn resolve_window_command(window: &WindowEntry) -> Option<String> {
+    if let Some(cmd) = window.command() {
+        return Some(cmd.to_string());
+    }
+    // Special case: "editor" window gets the resolved editor command
+    if window.name() == "editor" {
+        return Some(resolve_editor_command());
+    }
+    None
+}
 
 /// Build a `tmux` command targeting the per-project socket (`-L opera-<project>`).
 ///
@@ -66,7 +78,8 @@ pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &
     }
 
     // Send command for first window if configured
-    if let Some(cmd) = first.command() {
+    let first_cmd = resolve_window_command(first);
+    if let Some(cmd) = &first_cmd {
         send_keys(project, session, first.name(), cmd)?;
     }
 
@@ -81,7 +94,8 @@ pub fn create_branch_session(project: &str, session: &str, dir: &str, windows: &
             anyhow::bail!("tmux new-window failed for window '{name}' in session '{session}'");
         }
 
-        if let Some(cmd) = window.command() {
+        let cmd = resolve_window_command(window);
+        if let Some(cmd) = &cmd {
             send_keys(project, session, name, cmd)?;
         }
     }

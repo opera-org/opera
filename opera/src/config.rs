@@ -50,9 +50,36 @@ impl WindowEntry {
 fn default_window_command(name: &str) -> Option<&'static str> {
     match name {
         "claude" => Some("claude"),
-        "editor" => Some("${EDITOR:-vim} ."),
+        "editor" => {
+            // Resolved at runtime via resolve_editor_command()
+            None
+        }
         _ => None,
     }
+}
+
+/// Resolve the editor command from $EDITOR, falling back to common editors.
+pub fn resolve_editor_command() -> String {
+    if let Ok(editor) = std::env::var("EDITOR") {
+        if !editor.is_empty() {
+            return format!("{editor} .");
+        }
+    }
+    // Check common editors on PATH
+    for cmd in &["nvim", "vim", "vi"] {
+        if std::process::Command::new("which")
+            .arg(cmd)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+        {
+            return format!("{cmd} .");
+        }
+    }
+    // Last resort — vi is always available on Unix
+    "vi .".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

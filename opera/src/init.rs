@@ -182,7 +182,7 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
     let windows = if use_defaults {
         vec![
             WindowEntry::Config(WindowConfig { name: "claude".to_string(), command: Some("claude".to_string()) }),
-            WindowEntry::Config(WindowConfig { name: "editor".to_string(), command: Some("nvim .".to_string()) }),
+            WindowEntry::Config(WindowConfig { name: "editor".to_string(), command: Some("${EDITOR:-vim} .".to_string()) }),
             WindowEntry::Simple("shell".to_string()),
         ]
     } else {

@@ -50,7 +50,7 @@ impl WindowEntry {
 fn default_window_command(name: &str) -> Option<&'static str> {
     match name {
         "claude" => Some("claude"),
-        "editor" => Some("nvim ."),
+        "editor" => Some("${EDITOR:-vim} ."),
         _ => None,
     }
 }

@@ -10,6 +10,7 @@ _opera() {
         'ls:List all projects'
         'status:Show system status dashboard'
         'reset:Kill server, clear state, and restart fresh'
+        'go:Interactive project/branch navigator'
         'afk:Enter AFK mode'
         'atk:Return from AFK mode'
         'project:Project management'
@@ -117,7 +118,7 @@ _opera() {
                 project)
                     _describe 'project action' project_action_subcommands
                     ;;
-                init|ls|status|reset|afk|atk|completions)
+                init|ls|status|reset|go|afk|atk|completions)
                     # These static commands take specific args or none
                     case "$word1" in
                         completions)
@@ -144,35 +145,54 @@ _opera() {
             ;;
         4)
             local word1="${words[2]}" word2="${words[3]}"
-            case "$word2" in
-                branch)
-                    # opera <project> branch <name|ls>
-                    if _opera_is_project "$word1"; then
-                        local -a brs
-                        _opera_branches "$word1"
-                        brs=("${reply[@]}")
-                        local -a branch_name_completions
-                        for b in "${brs[@]}"; do
-                            [[ -n "$b" ]] && branch_name_completions+=("$b:existing branch")
-                        done
-                        _describe 'branch command' branch_keyword_subcommands -- branch_name_completions
-                    fi
-                    ;;
-                start|remove)
-                    # No further completions
+            case "$word1" in
+                project)
+                    # opera project remove <name>
+                    case "$word2" in
+                        remove)
+                            local -a projs
+                            _opera_projects
+                            projs=("${reply[@]}")
+                            local -a proj_completions
+                            for p in "${projs[@]}"; do
+                                [[ -n "$p" ]] && proj_completions+=("$p:project")
+                            done
+                            _describe 'project' proj_completions
+                            ;;
+                    esac
                     ;;
                 *)
-                    # opera <project> <branch> <subcommand|task-name>
-                    if _opera_is_project "$word1" && _opera_is_branch "$word1" "$word2"; then
-                        local -a tks
-                        _opera_tasks "$word1" "$word2"
-                        tks=("${reply[@]}")
-                        local -a task_completions
-                        for t in "${tks[@]}"; do
-                            [[ -n "$t" ]] && task_completions+=("$t:task")
-                        done
-                        _describe 'command' branch_subcommands -- task_completions
-                    fi
+                    case "$word2" in
+                        branch)
+                            # opera <project> branch <name|ls>
+                            if _opera_is_project "$word1"; then
+                                local -a brs
+                                _opera_branches "$word1"
+                                brs=("${reply[@]}")
+                                local -a branch_name_completions
+                                for b in "${brs[@]}"; do
+                                    [[ -n "$b" ]] && branch_name_completions+=("$b:existing branch")
+                                done
+                                _describe 'branch command' branch_keyword_subcommands -- branch_name_completions
+                            fi
+                            ;;
+                        start|remove)
+                            # No further completions
+                            ;;
+                        *)
+                            # opera <project> <branch> <subcommand|task-name>
+                            if _opera_is_project "$word1" && _opera_is_branch "$word1" "$word2"; then
+                                local -a tks
+                                _opera_tasks "$word1" "$word2"
+                                tks=("${reply[@]}")
+                                local -a task_completions
+                                for t in "${tks[@]}"; do
+                                    [[ -n "$t" ]] && task_completions+=("$t:task")
+                                done
+                                _describe 'command' branch_subcommands -- task_completions
+                            fi
+                            ;;
+                    esac
                     ;;
             esac
             ;;

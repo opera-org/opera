@@ -5,7 +5,7 @@ _opera() {
     local cur prev words cword
     _init_completion || return
 
-    local static_commands="init ls status reset afk atk project completions"
+    local static_commands="init ls status reset go afk atk project completions"
 
     # Helper: get project names
     _opera_projects() {
@@ -44,7 +44,7 @@ _opera() {
                 completions)
                     COMPREPLY=($(compgen -W "bash zsh" -- "$cur"))
                     ;;
-                init|ls|status|reset|afk|atk)
+                init|ls|status|reset|go|afk|atk)
                     # No further completions
                     ;;
                 *)
@@ -57,21 +57,35 @@ _opera() {
             ;;
         3)
             local word1="${words[1]}" word2="${words[2]}"
-            case "$word2" in
-                branch)
-                    # opera <project> branch <name|ls>
-                    local branches
-                    branches=$(_opera_branches "$word1")
-                    COMPREPLY=($(compgen -W "ls $branches" -- "$cur"))
-                    ;;
-                start|remove)
-                    # No further completions (flags could go here)
+            case "$word1" in
+                project)
+                    # opera project remove <name>
+                    case "$word2" in
+                        remove)
+                            local projects
+                            projects=$(_opera_projects)
+                            COMPREPLY=($(compgen -W "$projects" -- "$cur"))
+                            ;;
+                    esac
                     ;;
                 *)
-                    # opera <project> <branch> — subcommands + task names
-                    local tasks
-                    tasks=$(_opera_tasks "$word1" "$word2")
-                    COMPREPLY=($(compgen -W "start remove task $tasks" -- "$cur"))
+                    case "$word2" in
+                        branch)
+                            # opera <project> branch <name|ls>
+                            local branches
+                            branches=$(_opera_branches "$word1")
+                            COMPREPLY=($(compgen -W "ls $branches" -- "$cur"))
+                            ;;
+                        start|remove)
+                            # No further completions (flags could go here)
+                            ;;
+                        *)
+                            # opera <project> <branch> — subcommands + task names
+                            local tasks
+                            tasks=$(_opera_tasks "$word1" "$word2")
+                            COMPREPLY=($(compgen -W "start remove task $tasks" -- "$cur"))
+                            ;;
+                    esac
                     ;;
             esac
             ;;

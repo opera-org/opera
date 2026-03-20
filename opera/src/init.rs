@@ -180,7 +180,11 @@ fn prompt_project_details() -> Result<ProjectAnswers> {
         .context("Prompt cancelled")?;
 
     let windows = if use_defaults {
-        DEFAULT_WINDOW_NAMES.iter().map(|&n| WindowEntry::Simple(n.to_string())).collect()
+        vec![
+            WindowEntry::Config(WindowConfig { name: "claude".to_string(), command: Some("claude".to_string()) }),
+            WindowEntry::Config(WindowConfig { name: "editor".to_string(), command: Some("nvim .".to_string()) }),
+            WindowEntry::Simple("shell".to_string()),
+        ]
     } else {
         println!();
         let windows_input: String = dialoguer::Input::new()

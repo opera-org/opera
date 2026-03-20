@@ -39,9 +39,19 @@ impl WindowEntry {
 
     pub fn command(&self) -> Option<&str> {
         match self {
-            WindowEntry::Simple(_) => None,
+            WindowEntry::Simple(name) => default_window_command(name),
             WindowEntry::Config(c) => c.command.as_deref(),
         }
+    }
+}
+
+/// Default commands for well-known window names.
+/// Applied when a window is configured as Simple (no explicit command).
+fn default_window_command(name: &str) -> Option<&'static str> {
+    match name {
+        "claude" => Some("claude"),
+        "editor" => Some("nvim ."),
+        _ => None,
     }
 }
 

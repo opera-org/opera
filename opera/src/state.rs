@@ -39,6 +39,18 @@ pub struct TaskState {
     pub tmux_window: Option<String>,
     pub claude_session_id: Option<String>,
     pub mode: ClaudeMode,
+    /// Session ID from the planning phase (for --resume on re-plan or execute)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub planner_session_id: Option<String>,
+    /// Session ID from the execution phase
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executor_session_id: Option<String>,
+    /// Current pipeline phase: "plan" or "execute"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    /// Path to the .ndjson output file for the current phase
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +108,7 @@ impl Default for OperaState {
 pub struct AppState {
     pub config: OperaConfig,
     pub state: OperaState,
+    pub streams: crate::stream::StreamRegistry,
     state_path: PathBuf,
 }
 
@@ -104,6 +117,7 @@ impl AppState {
         Self {
             config,
             state,
+            streams: crate::stream::StreamRegistry::new(),
             state_path,
         }
     }

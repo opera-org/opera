@@ -17,6 +17,7 @@ const DM_HELP_TEXT = `*Opera TG Handler* — Commands:
 /tasks — List all tasks in this branch
 /switch <N> — Switch active task
 /plan — Show the current plan
+/plan <msg> — Re-enter plan mode with a message
 /output — Show the last execution output
 /gdiff — Show git diff of changes
 /files — List changed files
@@ -24,6 +25,8 @@ const DM_HELP_TEXT = `*Opera TG Handler* — Commands:
 /commit — Commit changes (with confirmation)
 /push — Push to remote (with confirmation)
 /cancel — Cancel the active task
+
+_After execution, messages go directly to Claude (no approval needed). Use /plan <msg> to re-enter plan mode._
 
 _Projects are managed via the opera CLI._`;
 
@@ -39,13 +42,16 @@ const GROUP_HELP_TEXT = `*Opera TG Handler* — Commands:
 /tasks — List all tasks in this branch
 /switch <N> — Switch active task
 /plan — Show the current plan
+/plan <msg> — Re-enter plan mode with a message
 /output — Show the last execution output
 /gdiff — Show git diff of changes
 /files — List changed files
 /stage — Stage changes (with confirmation)
 /commit — Commit changes (with confirmation)
 /push — Push to remote (with confirmation)
-/cancel — Cancel the active task`;
+/cancel — Cancel the active task
+
+_After execution, messages go directly to Claude (no approval needed). Use /plan <msg> to re-enter plan mode._`;
 
 export function registerHelpCommand(
 	bot: Bot,

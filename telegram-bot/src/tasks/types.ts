@@ -54,6 +54,7 @@ export interface PipelineHandler {
 	onTaskCreated(task: TaskState): Promise<void>;
 	onTaskApproved(task: TaskState): Promise<void>;
 	onTaskChangesRequested(task: TaskState, feedback: string): Promise<void>;
+	onContinueExecution(task: TaskState, prompt: string): Promise<void>;
 	onTaskFinalized(task: TaskState, action: "commit" | "push"): Promise<void>;
 	onTaskCancelled(task: TaskState): Promise<void>;
 	onStage(task: TaskState): Promise<void>;

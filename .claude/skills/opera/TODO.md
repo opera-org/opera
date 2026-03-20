@@ -54,12 +54,11 @@
 ### What's NOT Built
 
 - Telegram auth in `opera init` — optional tdlib/userbot login for automated group creation
-- Real pipeline — `StubPipelineHandler` returns fake data with delays
-- Branch creation from TG (`/branch` → opera server → creates branch/worktree/tmux, `opera atk` syncs locally)
-- Pipeline interruption
-- Interactive prompts from Claude in TG
+- Pipeline interruption (`/stop` during planning/executing)
+- Interactive prompts from Claude in TG (Claude's AskUserQuestion)
 - AFK tmux snapshot/restore (afk currently only syncs to TG, doesn't snapshot tmux state)
 - AFK executor Claude auto-spawn
+- Test suite (no test files exist)
 
 ---
 
@@ -130,7 +129,27 @@ The trigger for the entire TG-based remote development flow. `opera afk` sends `
 
 ---
 
-## 3. Real pipeline (replace stub with Claude Code CLI)
+## 3. Real pipeline (replace stub with Claude Code CLI) — IMPLEMENTED
+
+### What's implemented
+
+The `RealPipelineHandler` replaces the stub. It uses `claude -p` (headless mode) with `--output-format stream-json --verbose` in tmux, communicating via the opera server socket.
+
+**Planning:** `claude:spawn-plan` → Claude runs with `--allowedTools Read,Glob,Grep` and plan-mode system prompt → output streams to TG via `task:stream` → approval keyboard on completion.
+
+**Execution:** `claude:spawn-execute` → `--resume <sessionId>` with `--dangerously-skip-permissions` → output streams → stage/commit/push flow.
+
+**Interactive mode:** After execution, freeform messages go directly to execute mode (no approval). `/plan <msg>` re-enters plan mode.
+
+**Completion detection:** Claude Code hooks don't fire in `-p` mode. Instead, a wrapper shell script runs `opera notify --phase <plan|execute>` after Claude exits, which reads the output file and sends `task:completed` to the opera server.
+
+**Session tracking:** `plannerSessionId` and `executorSessionId` persisted per task for `--resume`.
+
+**Git operations:** `git:diff`, `git:files`, `git:stage`, `git:commit`, `git:push` socket commands run git in the worktree and return output.
+
+**Streaming:** Server-side `StreamRegistry` polls `.ndjson` output files every 2 seconds, extracts text deltas, sends `task:stream` to bot. Bot's `StreamingMessage` edits TG messages in-place.
+
+**Commit messages:** Auto-generated conventional commit format (feat/fix/docs/refactor prefix detected from prompt keywords).
 
 The `StubPipelineHandler` needs to be replaced with a real implementation that uses Claude Code CLI in tmux windows.
 
@@ -203,7 +222,11 @@ The bot connects to `opera.sock` as a client, sending NDJSON commands. This enab
 
 ---
 
-## 5. Branch creation from Telegram (`/branch` → opera server)
+## 5. Branch creation from Telegram (`/branch` → opera server) — IMPLEMENTED
+
+### What's implemented
+
+`/branch <name> [prompt]` in TG now creates the branch on the opera server (worktree + tmux session) via `operaClient.branchCreate()` before creating the forum topic. Always-on (not AFK-only). The branch:created echo from the server is deduplicated — bot registers the branch first, so the server's notification is a no-op.
 
 During AFK mode, the user should be able to create new branches from Telegram that result in real branches on the opera server.
 
@@ -298,17 +321,27 @@ During planning, Claude sometimes asks the user to choose between approaches. Th
 
 ---
 
+## Known Issues (discovered during testing)
+
+- **Claude Code hooks don't fire in `-p` mode** — worked around with a wrapper script that runs `opera notify` after Claude exits. If tmux shell doesn't have `opera` on PATH (e.g., `~/.cargo/bin` not in PATH), completion notifications fail silently.
+- **Streaming granularity** — server polls output file every 2 seconds. For short/fast responses, output may appear all at once rather than streaming incrementally.
+- **No `/stop` command** — no way to interrupt Claude mid-plan or mid-execution from TG yet (item #6).
+- **Post-push cleanup** — close/delete topic flow after push not thoroughly tested with real pipeline.
+- **No test suite** — zero test files for any of the pipeline, streaming, or git operations code.
+
+---
+
 ## Priority Order
 
-1. **Real pipeline** (item 3) — replace stub with Claude Code CLI output streaming to TG
-2. **Branch creation from TG** (item 5) — `/branch` in TG creates branch on opera server during AFK
-3. **Telegram auth** (item 1) — optional, unblocks automated group creation
-4. **AFK tmux snapshot/restore** (item 2) — save/restore tmux state on afk/atk
-5. **Pipeline interruption** (item 6) — `/stop` button during planning/executing
+1. ~~**Real pipeline** (item 3)~~ — DONE
+2. ~~**Branch creation from TG** (item 5)~~ — DONE
+3. **Pipeline interruption** (item 6) — `/stop` button during planning/executing
+4. **Telegram auth** (item 1) — optional, unblocks automated group creation
+5. **AFK tmux snapshot/restore** (item 2) — save/restore tmux state on afk/atk
 6. **Topic deletion sync** (item 7) — cleanup/consistency
 7. **Interactive prompts** (item 8) — Claude's AskUserQuestion in TG
 
-*Completed: `opera afk`/`opera atk` (item 2), reverse socket (item 4), branch/task architecture refactor, AFK deep link UX (item 2)*
+*Completed: `opera afk`/`opera atk` (item 2), reverse socket (item 4), branch/task architecture refactor, AFK deep link UX (item 2), real pipeline (item 3), branch creation from TG (item 5)*
 
 ---
 

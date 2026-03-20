@@ -4,6 +4,9 @@ import type { TaskManager } from "../../tasks/task-manager.ts";
 
 const BUSY_STATES = new Set(["planning", "approved", "executing"]);
 
+/** Statuses where freeform messages continue in execute mode (interactive). */
+const INTERACTIVE_STATES = new Set(["executed", "committed", "pushed"]);
+
 export function registerTopicRouter(
 	bot: Bot,
 	branchManager: BranchManager,
@@ -35,6 +38,12 @@ export function registerTopicRouter(
 					"Pipeline is working. Your message will not be processed right now.",
 					{ message_thread_id: threadId },
 				);
+				return;
+			}
+
+			// Legacy tasks: post-execution → continue in execute mode
+			if (INTERACTIVE_STATES.has(legacyTask.status)) {
+				await taskManager.continueExecution(legacyTask.id, text);
 				return;
 			}
 
@@ -77,7 +86,13 @@ export function registerTopicRouter(
 			return;
 		}
 
-		// All other states → replan the active task
+		// Post-execution: continue in execute mode (interactive, no approval needed)
+		if (INTERACTIVE_STATES.has(task.status)) {
+			await taskManager.continueExecution(task.id, text);
+			return;
+		}
+
+		// Replan states (awaiting_changes, plan_ready, failed) → plan mode
 		await taskManager.replan(task.id, text);
 	});
 }

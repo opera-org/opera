@@ -1,6 +1,7 @@
 import type { Bot } from "grammy";
 import type { BranchManager } from "../../branches/branch-manager.ts";
 import type { ProjectManager } from "../../projects/project-manager.ts";
+import type { OperaClient } from "../../socket/opera-client.ts";
 import type { TaskManager } from "../../tasks/task-manager.ts";
 
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/;
@@ -10,6 +11,7 @@ export function registerBranchCommand(
 	branchManager: BranchManager,
 	taskManager: TaskManager,
 	projectManager: ProjectManager,
+	operaClient: OperaClient,
 ): void {
 	bot.command("branch", async (ctx) => {
 		if (ctx.chat?.type === "private") {
@@ -59,13 +61,28 @@ export function registerBranchCommand(
 			const topic = await ctx.api.createForumTopic(chatId, branchName);
 			const topicId = topic.message_thread_id;
 
-			// Register branch
+			// Register branch in bot state FIRST (so the server's branch:created
+			// echo is a no-op — handleBranchCreated skips if branch already exists)
 			const branch = branchManager.createBranch({
 				branchName,
 				chatId,
 				topicId,
 				projectId: project?.id,
 			});
+
+			// Create branch on opera server (worktree + tmux) if project is linked
+			if (project) {
+				const result = await operaClient.branchCreate({
+					project: project.projectName,
+					branch: branchName,
+				});
+				if (!result.ok) {
+					console.warn(
+						`[opera] branchCreate failed for ${project.projectName}/${branchName}: ${result.error}`,
+					);
+					// Continue anyway — TG branch still gets created (graceful degradation)
+				}
+			}
 
 			if (prompt) {
 				// Create initial task with the prompt and start planning
@@ -83,7 +100,7 @@ export function registerBranchCommand(
 
 				await ctx.api.sendMessage(
 					chatId,
-					`Branch *${branchName}* created.\n\nPrompt: ${prompt}`,
+					`Branch *${branchName}* created.\n\nPrompt: ${prompt}\n\n_After execution, send messages to continue directly. Use /plan <msg> to re-enter plan mode._`,
 					{
 						message_thread_id: topicId,
 						parse_mode: "Markdown",

@@ -25,10 +25,14 @@ struct TmuxContext {
 
 /// Main entry point for `opera notify`. Reads hook payload from stdin and sends
 /// a macOS notification via terminal-notifier, with tmux integration.
+/// When `phase` is set ("plan" or "execute") and the hook event is "Stop",
+/// also reads the output file and sends a `task:completed` notification
+/// to the opera server for forwarding to the TG bot.
 pub fn run_notify(
     cli_project: Option<String>,
     cli_branch: Option<String>,
     cli_task: Option<String>,
+    cli_phase: Option<String>,
 ) -> Result<()> {
     // Read hook payload from stdin
     let mut input = String::new();
@@ -188,7 +192,157 @@ pub fn run_notify(
         }
     }
 
+    // Pipeline completion: if --phase is set and this is a Stop event,
+    // read the output file and send task:completed to the opera server
+    if let Some(phase) = &cli_phase {
+        if hook_event == "Stop" || hook_event == "SubagentStop" {
+            send_pipeline_completion(
+                &project,
+                &worktree,
+                &task,
+                phase,
+                session_id,
+                payload.cwd.as_deref(),
+            );
+        }
+    }
+
     Ok(())
+}
+
+/// Read the .ndjson output file from the pipeline phase and send
+/// a `task:completed` command to the opera server.
+fn send_pipeline_completion(
+    project: &str,
+    branch: &str,
+    task: &str,
+    phase: &str,
+    session_id: &str,
+    cwd: Option<&str>,
+) {
+    // Derive the output file path from cwd + .opera/<task>-<phase>.ndjson
+    let output_file = match cwd {
+        Some(dir) => {
+            let suffix = match phase {
+                "plan" => "plan",
+                "execute" => "exec",
+                _ => phase,
+            };
+            format!("{dir}/.opera/{task}-{suffix}.ndjson")
+        }
+        None => {
+            eprintln!("[notify] No cwd available, cannot locate output file");
+            return;
+        }
+    };
+
+    // Reject paths containing ".." to prevent path traversal
+    if output_file.contains("..") {
+        eprintln!("[notify] Suspicious path rejected: {output_file}");
+        return;
+    }
+
+    // Check file size before reading (50 MB limit)
+    const MAX_OUTPUT_SIZE: u64 = 50 * 1024 * 1024;
+    match std::fs::metadata(&output_file) {
+        Ok(m) if m.len() > MAX_OUTPUT_SIZE => {
+            eprintln!(
+                "[notify] Output file {} exceeds {} MB limit, skipping",
+                output_file,
+                MAX_OUTPUT_SIZE / (1024 * 1024),
+            );
+            send_completion_to_server(project, branch, task, phase, "", "unknown", Some("Output file too large"));
+            return;
+        }
+        Err(e) => {
+            eprintln!("[notify] Cannot stat output file {output_file}: {e}");
+            send_completion_to_server(project, branch, task, phase, "", "unknown", Some(&format!("Cannot stat output: {e}")));
+            return;
+        }
+        _ => {}
+    }
+
+    // Read and parse the output file
+    let (output_text, file_session_id) = match std::fs::read_to_string(&output_file) {
+        Ok(content) => crate::stream::parse_stream_output(&content),
+        Err(e) => {
+            eprintln!("[notify] Failed to read output file {output_file}: {e}");
+            // Send a failure notification
+            send_completion_to_server(project, branch, task, phase, "", session_id, Some(&format!("Failed to read output: {e}")));
+            return;
+        }
+    };
+
+    // Prefer session_id from the output file, fall back to hook stdin
+    let final_session_id = file_session_id.as_deref().unwrap_or(session_id);
+
+    if output_text.is_empty() {
+        send_completion_to_server(project, branch, task, phase, "", final_session_id, Some("Claude produced no output"));
+    } else {
+        send_completion_to_server(project, branch, task, phase, &output_text, final_session_id, None);
+    }
+}
+
+/// Send a task:completed command to the opera server socket.
+fn send_completion_to_server(
+    project: &str,
+    branch: &str,
+    task: &str,
+    phase: &str,
+    output: &str,
+    session_id: &str,
+    error: Option<&str>,
+) {
+    // Load config to find server socket path
+    let config = match crate::config::load_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[notify] Failed to load config: {e}");
+            return;
+        }
+    };
+
+    let socket_path = crate::state::state_path(&config)
+        .parent()
+        .unwrap_or(std::path::Path::new("/tmp"))
+        .join("opera.sock");
+
+    let mut payload = serde_json::json!({
+        "project": project,
+        "branch": branch,
+        "task": task,
+        "phase": phase,
+        "output": output,
+        "sessionId": session_id,
+    });
+
+    if let Some(err) = error {
+        payload["error"] = serde_json::json!(err);
+    }
+
+    let request = serde_json::json!({
+        "command": "task:completed",
+        "payload": payload,
+    });
+
+    // Use a blocking socket write (we're in sync code)
+    match std::os::unix::net::UnixStream::connect(&socket_path) {
+        Ok(mut stream) => {
+            use std::io::Write;
+            let mut line = serde_json::to_string(&request).unwrap_or_default();
+            line.push('\n');
+            if let Err(e) = stream.write_all(line.as_bytes()) {
+                eprintln!("[notify] Failed to write to opera server: {e}");
+            }
+            // Read response (best effort, don't block long)
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut buf = [0u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut buf);
+        }
+        Err(e) => {
+            eprintln!("[notify] Failed to connect to opera server at {}: {e}", socket_path.display());
+        }
+    }
 }
 
 /// Derive project and worktree (branch) from cwd, matching notify.sh logic.

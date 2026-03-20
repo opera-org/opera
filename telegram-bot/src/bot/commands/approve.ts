@@ -21,6 +21,16 @@ function getProjectName(
 	return project?.projectName;
 }
 
+/** Resolve branch name from a task, returns undefined if not found. */
+function getBranchName(
+	task: TaskState,
+	branchManager: BranchManager,
+): string | undefined {
+	if (!task.branchId) return undefined;
+	const branch = branchManager.getBranch(task.branchId);
+	return branch?.branchName;
+}
+
 export function registerApproveCallbacks(
 	bot: Bot,
 	taskManager: TaskManager,
@@ -46,10 +56,11 @@ export function registerApproveCallbacks(
 
 		// Spawn Claude on the opera server (non-blocking)
 		const projectName = getProjectName(task, projectManager);
-		if (projectName) {
+		const branchName = getBranchName(task, branchManager);
+		if (projectName && branchName) {
 			const result = await operaClient.claudeSpawn({
 				project: projectName,
-				branch: task.taskName,
+				branch: branchName,
 				task: task.taskName,
 			});
 			if (!result.ok) {
@@ -104,10 +115,11 @@ export function registerApproveCallbacks(
 
 		// Stop Claude on the opera server (non-blocking)
 		const projectName = getProjectName(task, projectManager);
-		if (projectName) {
+		const branchName = getBranchName(task, branchManager);
+		if (projectName && branchName) {
 			const result = await operaClient.claudeStop({
 				project: projectName,
-				branch: task.taskName,
+				branch: branchName,
 				task: task.taskName,
 			});
 			if (!result.ok) {
@@ -145,17 +157,18 @@ export function registerApproveCallbacks(
 
 		// Stop Claude + remove branch on the opera server (non-blocking)
 		const projectName = getProjectName(task, projectManager);
-		if (projectName) {
+		const branchName = getBranchName(task, branchManager);
+		if (projectName && branchName) {
 			await operaClient
 				.claudeStop({
 					project: projectName,
-					branch: task.taskName,
+					branch: branchName,
 					task: task.taskName,
 				})
 				.catch(() => {});
 			const result = await operaClient.branchRemove({
 				project: projectName,
-				branch: task.taskName,
+				branch: branchName,
 			});
 			if (!result.ok) {
 				console.warn(
@@ -196,7 +209,8 @@ export function registerApproveCallbacks(
 
 		// Auto-prompt commit
 		const branch = task.branchName ?? `task/${task.taskName}`;
-		const commitMsg = `task(${task.taskName}): ${task.prompt.slice(0, 72)}`;
+		const { generateCommitMessage } = await import("../formatting.ts");
+		const commitMsg = generateCommitMessage(task.prompt);
 
 		const summary = [
 			"*Commit summary:*",

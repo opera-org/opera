@@ -78,6 +78,9 @@ enum StaticCommand {
         branch: Option<String>,
         #[arg(long)]
         task: Option<String>,
+        /// Pipeline phase: "plan" or "execute" (triggers completion notification to bot)
+        #[arg(long)]
+        phase: Option<String>,
     },
     /// Project management
     Project {
@@ -198,8 +201,8 @@ async fn handle_static_command(cmd: StaticCommand) -> Result<()> {
             }
             Ok(())
         }
-        StaticCommand::Notify { project, branch, task } => {
-            opera_lib::notify::run_notify(project, branch, task)
+        StaticCommand::Notify { project, branch, task, phase } => {
+            opera_lib::notify::run_notify(project, branch, task, phase)
         }
         StaticCommand::Project { action } => match action {
             ProjectAction::Init => {

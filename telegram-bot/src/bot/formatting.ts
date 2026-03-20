@@ -11,7 +11,9 @@ export function generateCommitMessage(prompt: string): string {
 	let prefix = "feat";
 	if (/\b(fix|bug|patch|broken|issue|error)\b/.test(lower)) {
 		prefix = "fix";
-	} else if (/\b(refactor|restructure|reorganize|clean\s*up|simplify)\b/.test(lower)) {
+	} else if (
+		/\b(refactor|restructure|reorganize|clean\s*up|simplify)\b/.test(lower)
+	) {
 		prefix = "refactor";
 	} else if (/\b(doc|readme|comment|documentation)\b/.test(lower)) {
 		prefix = "docs";

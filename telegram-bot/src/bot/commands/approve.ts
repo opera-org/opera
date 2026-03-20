@@ -52,30 +52,8 @@ export function registerApproveCallbacks(
 
 		await ctx.answerCallbackQuery({ text: "Approved! Starting execution..." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		// Pipeline handles spawning Claude via onTaskApproved()
 		await taskManager.approve(taskId);
-
-		// Spawn Claude on the opera server (non-blocking)
-		const projectName = getProjectName(task, projectManager);
-		const branchName = getBranchName(task, branchManager);
-		if (projectName && branchName) {
-			const result = await operaClient.claudeSpawn({
-				project: projectName,
-				branch: branchName,
-				task: task.taskName,
-			});
-			if (!result.ok) {
-				console.warn(
-					`[opera] claudeSpawn failed for ${projectName}/${task.taskName}: ${result.error}`,
-				);
-				await ctx.api
-					.sendMessage(
-						task.chatId,
-						`⚠ Could not spawn Claude: ${result.error}`,
-						{ message_thread_id: task.topicId },
-					)
-					.catch(() => {});
-			}
-		}
 	});
 
 	bot.callbackQuery(/^changes:(.+)$/, async (ctx) => {
@@ -111,23 +89,8 @@ export function registerApproveCallbacks(
 
 		await ctx.answerCallbackQuery({ text: "Task cancelled." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
+		// Pipeline handles stopping Claude via onTaskCancelled()
 		await taskManager.cancel(taskId);
-
-		// Stop Claude on the opera server (non-blocking)
-		const projectName = getProjectName(task, projectManager);
-		const branchName = getBranchName(task, branchManager);
-		if (projectName && branchName) {
-			const result = await operaClient.claudeStop({
-				project: projectName,
-				branch: branchName,
-				task: task.taskName,
-			});
-			if (!result.ok) {
-				console.warn(
-					`[opera] claudeStop failed for ${projectName}/${task.taskName}: ${result.error}`,
-				);
-			}
-		}
 
 		await ctx.api.sendMessage(
 			task.chatId,
@@ -155,17 +118,10 @@ export function registerApproveCallbacks(
 		await ctx.answerCallbackQuery({ text: "Deleting topic..." });
 		await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } });
 
-		// Stop Claude + remove branch on the opera server (non-blocking)
+		// Remove branch on the opera server (non-blocking)
 		const projectName = getProjectName(task, projectManager);
 		const branchName = getBranchName(task, branchManager);
 		if (projectName && branchName) {
-			await operaClient
-				.claudeStop({
-					project: projectName,
-					branch: branchName,
-					task: task.taskName,
-				})
-				.catch(() => {});
 			const result = await operaClient.branchRemove({
 				project: projectName,
 				branch: branchName,
@@ -177,7 +133,7 @@ export function registerApproveCallbacks(
 			}
 		}
 
-		// Remove branch state if it exists
+		// Remove branch state (cancels all tasks via pipeline.onTaskCancelled)
 		if (task.branchId) {
 			await branchManager.removeBranch(task.branchId);
 		}

@@ -60,13 +60,7 @@ export function createBot(
 	registerStatusCommand(bot, branchManager, taskManager);
 	registerCommitCommand(bot, branchManager);
 	registerPushCommand(bot, branchManager);
-	registerCancelCommand(
-		bot,
-		taskManager,
-		branchManager,
-		projectManager,
-		operaClient,
-	);
+	registerCancelCommand(bot, taskManager, branchManager);
 	registerStageCommand(bot, branchManager, taskManager);
 	registerGdiffCommand(bot, branchManager, taskManager);
 	registerPlanCommand(bot, branchManager, taskManager);

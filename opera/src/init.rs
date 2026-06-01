@@ -41,20 +41,19 @@ pub fn run_init_wizard() -> Result<()> {
 
     let opera_config = OperaConfig {
         projects,
-        socket_dir: "~/.local/share/opera".to_string(),
-        bot_socket: "~/.local/share/opera/bot.sock".to_string(),
+        socket_dir: config::default_socket_dir(),
+        bot_socket: config::default_bot_socket(),
         telegram: None,
         log_level: LogLevel::Info,
     };
 
     config::write_config(&opera_config)?;
 
-    // Ensure data directory exists
-    let data_dir = dirs::home_dir()
-        .context("Could not determine home directory")?
-        .join(".local/share/opera");
+    // Ensure data directory exists (socket + state live here, alongside config
+    // when OPERA_CONFIG_DIR is set).
+    let data_dir = config::expand_tilde(&opera_config.socket_dir);
     std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("Failed to create data dir {}", data_dir.display()))?;
+        .with_context(|| format!("Failed to create data dir {data_dir}"))?;
 
     print_summary(&answers, &config_path);
 

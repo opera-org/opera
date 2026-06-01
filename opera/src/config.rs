@@ -119,8 +119,18 @@ pub enum LogLevel {
     Error,
 }
 
-fn default_socket_dir() -> String {
-    "~/.local/share/opera".to_string()
+/// Default data directory for the server socket and `state.json`.
+///
+/// Honors `OPERA_CONFIG_DIR`: when set, config, socket, and state all live in
+/// that single directory (one knob, like `CLAUDE_CONFIG_DIR`). When unset, the
+/// legacy `~/.local/share/opera` is returned unchanged. The returned string may
+/// be tilde-prefixed; callers expand it via [`expand_tilde`] (as `load_config`
+/// already does for a user-set `socketDir`).
+pub fn default_socket_dir() -> String {
+    match opera_config_dir() {
+        Some(dir) => dir.to_string_lossy().into_owned(),
+        None => "~/.local/share/opera".to_string(),
+    }
 }
 
 fn default_default_branch() -> String {
@@ -139,13 +149,40 @@ fn default_log_level() -> LogLevel {
     LogLevel::Info
 }
 
-fn default_bot_socket() -> String {
-    "~/.local/share/opera/bot.sock".to_string()
+/// Default Telegram bot socket: `<data dir>/bot.sock`, following
+/// [`default_socket_dir`] (and thus `OPERA_CONFIG_DIR`).
+pub fn default_bot_socket() -> String {
+    format!("{}/bot.sock", default_socket_dir())
+}
+
+/// Read and tilde-expand `OPERA_CONFIG_DIR`, if set to a non-empty value.
+///
+/// This single env hook is what isolates opera per context: config, socket,
+/// state, the server instance, and the config-file watcher all derive from
+/// `config_path()`/`default_socket_dir()`, so relocating the base directory
+/// moves the whole world together. When unset, every path falls back to its
+/// legacy default unchanged.
+fn opera_config_dir() -> Option<PathBuf> {
+    let raw = std::env::var("OPERA_CONFIG_DIR").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(expand_tilde(trimmed)))
+}
+
+/// Base directory holding `opera.json`: `$OPERA_CONFIG_DIR` if set, else the
+/// legacy `~/.config/opera`.
+fn config_base_dir() -> Result<PathBuf> {
+    if let Some(dir) = opera_config_dir() {
+        return Ok(dir);
+    }
+    let home = dirs::home_dir().context("Could not determine home directory")?;
+    Ok(home.join(".config").join("opera"))
 }
 
 pub fn config_path() -> Result<PathBuf> {
-    let home = dirs::home_dir().context("Could not determine home directory")?;
-    Ok(home.join(".config").join("opera").join("opera.json"))
+    Ok(config_base_dir()?.join("opera.json"))
 }
 
 pub fn load_config() -> Result<OperaConfig> {

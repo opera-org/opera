@@ -9,10 +9,24 @@ use crate::config::WindowEntry;
 /// environment. Without this, inheriting these vars from the parent shell causes
 /// gpakosz/.tmux (and similar configs) to send theme/option commands to the
 /// *original* tmux server instead of the opera `-L` server.
+///
+/// Also clears direnv's internal bookkeeping (`DIRENV_*`). The long-running
+/// `opera-server` captures the env it was started with, so panes it spawns
+/// would otherwise inherit the daemon's direnv state — notably a `DIRENV_DIR`
+/// pointing at whatever directory the daemon was launched from. Scrubbing these
+/// (like `TMUX`/`TMUX_SOCKET` above) lets each pane's shell re-evaluate direnv
+/// from a clean slate against its own cwd, so per-directory context resolves by
+/// location rather than by the daemon's startup directory. `CONTEXT` and
+/// `CLAUDE_CONFIG_DIR` are deliberately left intact as a baseline that direnv
+/// then overrides per directory.
 pub fn tmux(project: &str) -> Command {
     let mut cmd = Command::new("tmux");
     cmd.env_remove("TMUX");
     cmd.env_remove("TMUX_SOCKET");
+    cmd.env_remove("DIRENV_DIR");
+    cmd.env_remove("DIRENV_DIFF");
+    cmd.env_remove("DIRENV_FILE");
+    cmd.env_remove("DIRENV_WATCHES");
     cmd.arg("-L").arg(format!("opera-{project}"));
     cmd
 }
@@ -185,4 +199,39 @@ pub fn list_windows(project: &str, session: &str) -> Result<Vec<String>> {
 
 pub fn snapshot_tmux(_project: &str) -> Result<Vec<crate::state::TmuxSessionSnapshot>> {
     todo!("Snapshot all sessions and windows for AFK mode")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `tmux()` must scrub the env vars that otherwise leak from the long-lived
+    /// `opera-server` into every spawned pane: `TMUX`/`TMUX_SOCKET` (which would
+    /// steer commands at the wrong tmux server) and `DIRENV_*` (the daemon's
+    /// captured direnv bookkeeping, so panes re-resolve direnv by their own
+    /// cwd). `env_remove` records each as an explicit removal, which surfaces in
+    /// `get_envs()` as a `(key, None)` entry.
+    #[test]
+    fn tmux_scrubs_inherited_env() {
+        let cmd = tmux("demo");
+        let removed: Vec<String> = cmd
+            .get_envs()
+            .filter(|(_, val)| val.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+
+        for var in [
+            "TMUX",
+            "TMUX_SOCKET",
+            "DIRENV_DIR",
+            "DIRENV_DIFF",
+            "DIRENV_FILE",
+            "DIRENV_WATCHES",
+        ] {
+            assert!(
+                removed.contains(&var.to_string()),
+                "tmux() must scrub {var}; removed={removed:?}"
+            );
+        }
+    }
 }

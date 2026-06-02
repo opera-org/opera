@@ -1336,17 +1336,83 @@ async fn send_and_attach(command: &str, request: SocketRequest) -> Result<()> {
         println!("{}", format_response(command, data));
 
         if let Some(attach_cmd) = data["attach"].as_str() {
-            let parts: Vec<&str> = attach_cmd.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let err = std::process::Command::new(parts[0])
-                    .args(&parts[1..])
-                    .exec();
-                // exec() only returns on error
-                eprintln!("Failed to attach: {err}");
-                std::process::exit(4);
-            }
+            attach_or_switch(attach_cmd);
         }
     }
 
     Ok(())
+}
+
+/// Attach to (or switch to) the tmux target described by an Opera `attach` command
+/// of the form `tmux -L <socket> attach [-t <target>]`.
+///
+/// Works whether or not we're already inside tmux:
+/// - Outside tmux: exec the attach (replaces this process), as before.
+/// - Inside tmux on the SAME project server: `switch-client` in place — no nested tmux.
+/// - Inside tmux on a DIFFERENT server: exec the attach with `$TMUX`/`$TMUX_SOCKET`
+///   cleared so tmux doesn't refuse with "sessions should be nested with care". This
+///   opens a nested client; detach it (prefix + d) to return to the outer session.
+fn attach_or_switch(attach_cmd: &str) {
+    let parts: Vec<&str> = attach_cmd.split_whitespace().collect();
+    if parts.is_empty() {
+        return;
+    }
+
+    // Pull `-L <socket>` and optional `-t <target>` out of the attach command.
+    let arg_after = |flag: &str| -> Option<&str> {
+        parts
+            .iter()
+            .position(|p| *p == flag)
+            .and_then(|i| parts.get(i + 1))
+            .copied()
+    };
+    let target_socket = arg_after("-L");
+    let target = arg_after("-t");
+
+    // If inside tmux, which socket are we on? $TMUX = "<socket-path>,<pid>,<session-id>".
+    let current_socket = std::env::var("TMUX")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .and_then(|t| {
+            let path = t.split(',').next()?;
+            Path::new(path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        });
+
+    // Inside tmux on the same server → switch the current client in place.
+    if let (Some(cur), Some(sock)) = (current_socket.as_deref(), target_socket) {
+        if cur == sock {
+            if let Some(tgt) = target {
+                let session = tgt.split(':').next().unwrap_or(tgt);
+                let mut cmd = std::process::Command::new("tmux");
+                cmd.args(["-L", sock, "switch-client", "-t", session]);
+                // Target named a window (session:window) — select it too.
+                if tgt.contains(':') {
+                    cmd.args([";", "select-window", "-t", tgt]);
+                }
+                let err = cmd.exec();
+                eprintln!("Failed to switch tmux client: {err}");
+                std::process::exit(4);
+            }
+            // Already on this project's server with no specific target — nothing to do.
+            return;
+        }
+    }
+
+    // Not inside tmux, or attaching to a different server: exec the attach.
+    let mut cmd = std::process::Command::new(parts[0]);
+    cmd.args(&parts[1..]);
+    if current_socket.is_some() {
+        // Different server: clear TMUX so tmux doesn't refuse to nest.
+        cmd.env_remove("TMUX").env_remove("TMUX_SOCKET");
+        if let Some(sock) = target_socket {
+            eprintln!(
+                "(nested tmux: attaching to {sock} inside your current session — detach with prefix + d to return)"
+            );
+        }
+    }
+    let err = cmd.exec();
+    eprintln!("Failed to attach: {err}");
+    std::process::exit(4);
 }
